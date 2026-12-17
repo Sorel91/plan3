@@ -66,7 +66,70 @@ def layout(t,x,y,w,h,rng):
  axis,ratio,a,b=t;d=w if axis==0 else h;q=round((d-6)*ratio+rng.randint(-8,8));u=d-6-q
  if min(q,u)<=0:raise ValueError()
  return layout(a,x,y,q if axis==0 else w,h if axis==0 else q,rng)+layout(b,x+q+6 if axis==0 else x,y if axis==0 else y+q+6,u if axis==0 else w,h if axis==0 else u,rng)
+def terrain(q):
+ from shapely.ops import unary_union
+ start=time.monotonic();w,h=float(q['w']),float(q['h'])
+ if not(5<=w<=30 and 5<=h<=30):raise ValueError('Terrain de 5 à 30 m par côté.')
+ W,H=round(w*50-40),round(h*50-40)
+ court=float(q.get('court',40))
+ if not 0<=court<=80:raise ValueError('Cour : 0 à 80 %.')
+ cap=w*h*(1-court/100)
+ mins,target,graph,test,labels,night,living=configure(q,W,H)
+ rng=random.Random(q.get('seed',time.time_ns()));out=[];c=Counter()
+ beds=[k for k in mins if k in 'ABCFGIMN']; baths=[k for k in mins if k in 'DEHOUVWX']; suites=int(q['suites'])
+ private=dict(zip(baths[:suites],beds[:suites]))
+ for attempt in range(22000):
+  if time.monotonic()-start>20 or len(out)>=40:break
+  c['attempts']+=1
+  parents={'P':'L'}
+  for k in mins:
+   if k in ('L','P','Q'):continue
+   parents[k]=private.get(k,'L' if k=='K' or k in living else ('P' if q['privacy']=='strict' or rng.random()<.75 else 'L'))
+  rs={'L':(0,0,rng.randrange(150,221,10),rng.randrange(220,301,10))}
+  if rs['L'][2]*rs['L'][3]<45000:continue
+  pending=list(parents)
+  while pending:
+   ready=[k for k in pending if parents[k] in rs]
+   if not ready:break
+   k=rng.choice(ready);x,y,u,v=rs[parents[k]];opts=[]
+   for _ in range(35):
+    if k=='P':a,b=rng.choice([(55,250),(60,220),(95,155),(150,100),(55,330)])
+    else:
+     m,n=mins[k];a=rng.randrange(n,max(n+5,int(m**.5*1.5))+5,5);b=max(n,((m+a-1)//a+4)//5*5)+rng.choice([0,0,10,20])
+    if rng.random()<.5:a,b=b,a
+    side=rng.randrange(4)
+    if side<2:
+     if min(v,b)<55:continue
+     X=x-a-6 if side==0 else x+u+6;Y=y+rng.randint(55-b,v-55)
+    else:
+     if min(u,a)<55:continue
+     X=x+rng.randint(55-a,u-55);Y=y-b-6 if side==2 else y+v+6
+    if any(not(X+a+6<=i or i+j+6<=X or Y+b+6<=t or t+z+6<=Y) for i,t,j,z in rs.values()):continue
+    rr=list(rs.values())+[(X,Y,a,b)];ww=max(i+j for i,t,j,z in rr)-min(i for i,t,j,z in rr);hh=max(t+z for i,t,j,z in rr)-min(t for i,t,j,z in rr)
+    if ww>W or hh>H:continue
+    opts.append((ww*hh+rng.random()*15000,(X,Y,a,b)))
+   if not opts:break
+   rs[k]=min(opts)[1];pending.remove(k)
+  if pending:continue
+  x=min(t[0] for t in rs.values());y=min(t[1] for t in rs.values())
+  rooms=[[k,u-x,v-y,a,b] for k,(u,v,a,b) in rs.items()]
+  edges=[(p,k) for k,p in parents.items()]
+  footprint=unary_union([box(a,b,a+c,b+d).buffer(10,join_style=2) for _,a,b,c,d in rooms]).buffer(4,join_style=2).buffer(-4,join_style=2)
+  if footprint.geom_type!='Polygon' or footprint.interiors or footprint.area/2500>cap:continue
+  privacy=sum(bool(set(e)&living) and bool(set(e)&night) for e in edges)
+  score=footprint.length/50+len(footprint.exterior.coords)*.6+privacy*(0 if q['privacy']=='flex' else 3)
+  c['tested']+=1
+  status,p=test(dict(rooms=rooms,doors=edges,score=score))
+  if not p:c[status]+=1;continue
+  p['outline']=list(footprint.exterior.coords);p['emprise']=round(footprint.area/2500,2)
+  if q['entry']=='yes':
+   p=entrance(p)
+   if not p:continue
+  c['accepted']+=1
+  out.append(dict(source='Terrain expérimental',labels=labels,dimensions=[w,h],privacy=privacy,plan=p,**{k:int(q[k]) for k in ('beds','suites','living','baths','wc')}))
+ return dict(plans=select(out,threshold=.19),catalog=[],counts=dict(c),seconds=round(time.monotonic()-start,2),note='Mode terrain expérimental : contour estimé, recul indicatif, non certifié. Nombre de variantes selon les solutions trouvées.')
 def generate(q):
+ if q.get('mode')=='terrain':return terrain(q)
  start=time.monotonic();c=Counter();out=[];w,h=float(q['w']),float(q['h']); W,H=round(w*50-20),round(h*50-20)
  if not (5<=w<=30 and 5<=h<=30) or abs(W-(w*50-20))>1e-6 or abs(H-(h*50-20))>1e-6:raise ValueError('Dimensions de 5 à 30 m, multiples de 2 cm.')
  fields=['beds','suites','living','baths','wc']; matches=[a for a in CAT if a['dimensions']==[w,h] and all(a[k]==int(q[k]) for k in fields) and (q['entry']=='auto' or bool(a['plan'].get('entrance_zone'))==(q['entry']=='yes')) and (q['privacy']!='strict' or a['privacy']==0)]
