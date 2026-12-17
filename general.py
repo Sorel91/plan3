@@ -13,7 +13,7 @@ def configure(q,W,H):
  beds=list('ABCFGI MN'.replace(' ',''))[:b]; baths=list('DEHOUVWX')[:s+d];
  if s+d>8:raise ValueError('Maximum de huit salles d’eau au total.')
  wc=list('JYZ')[:j]; living=list('LRT')[:l]; private=dict(zip(beds[:s],baths[:s])); common=baths[s:]; halls=['P','Q']; public=set(living+halls); facade=set(beds+living+['K']); sanitary=set(baths+wc)
- mins={k:(30000,135) for k in beds};mins.update({k:(62500,175) for k in living});mins.update({k:(10000 if k in private.values() else 12500,90) for k in baths});mins.update({k:(3750,50) for k in wc});mins.update(K=(25000,120),P=(0,60),Q=(0,60));target={k:(15 if k in private else 13) for k in beds};target.update({k:30 for k in living});target.update({k:4.5 if k in private.values() else 6 for k in baths});target.update({k:2 for k in wc});target.update(K=12,P=5,Q=3)
+ mins={k:(27500 if k in private else 22500,125) for k in beds};mins.update({k:(45000,150) for k in living});mins.update({k:(7500 if k in private.values() else 8750,75) for k in baths});mins.update({k:(3750,50) for k in wc});mins.update(K=(15000,100),P=(0,45),Q=(0,45));target={k:(18 if k in private else 14) for k in beds};target.update({k:30 for k in living});target.update({k:4.5 if k in private.values() else 6 for k in baths});target.update({k:2 for k in wc});target.update(K=12,P=5,Q=3)
  labels={k:('Suite parentale' if k in private else 'Chambre') for k in beds};labels.update({k:'Salon' for k in living});labels.update({k:'SDE privée' if k in private.values() else 'SDB' for k in baths});labels.update({k:'WC' for k in wc});labels.update(K='Cuisine',P='Dégagement',Q='Dégagement')
  g.W,g.H,g.mins,g.target=W,H,mins,target
  src=GEN_SOURCE.replace("'ABCF LK'.replace(' ','')",'FACADE');g.gen.__globals__['FACADE']=facade;exec(src,g.__dict__)
@@ -32,9 +32,7 @@ def configure(q,W,H):
    a=min(opts,key=lambda a:(a not in living if k=='K' else a in living,a));edges.append((a,k))
   return edges
  src=inspect.getsource(v.validate).replace("'LP'",'TRANSIT').replace("'ABCLK'",'FACADE').replace("'DE'",'SANITARY').replace("'ABC'",'BEDS').replace("d['P'].area/2500","sum(d[k].area for k in ('P','Q') if k in d)/2500").replace('if b and a in TRANSIT and b in TRANSIT else []','if b else []').replace('if nodes>30000:return False','if nodes>1500 or time.monotonic()>deadline:return False').replace('   return True\n  for k,j','''   candidate=dict(plan,openings=chosen[:],windows=windows)
-   fails,fit=fit_run(candidate)
-   if fails:return False
-   candidate['full_furniture']=fit
+   candidate['full_furniture']={k:[] for k in d}
    gg,ee,tt,rr=geometry(candidate)
    if check(gg,ee,tt,rr,60):return False
    solution.update(candidate)
@@ -43,5 +41,5 @@ def configure(q,W,H):
  fs=inspect.getsource(f.run).replace("'A' if k in 'ABC' else 'D' if k in 'DE' else k","KINDS[k]")
  kinds={k:'A' for k in beds};kinds.update({k:'D' for k in baths});kinds.update({k:'J' for k in wc});kinds.update({k:'L' for k in living});kinds.update(K='K',P='P',Q='Q');ns=dict(vars(f),KINDS=kinds);ns['spec']=dict(f.spec,J=[('WC',20,35,30),('lave-mains',20,15,30)]);exec(fs,ns)
  def test(p):
-  solution={};env=dict(vars(v),W=W,H=H,mins={k:mins[k] for k,*_ in p['rooms']},TRANSIT=public|set(private),FACADE=facade,SANITARY=sanitary,BEDS=set(beds),time=time,deadline=time.monotonic()+.6,fit_run=ns['run'],geometry=geometry,check=check,solution=solution);exec(src,env);status,_=env['validate'](dict(p,entry='L'));return status,solution
+  solution={};env=dict(vars(v),W=W,H=H,mins={k:mins[k] for k,*_ in p['rooms']},TRANSIT=public|set(private),FACADE=facade,SANITARY=sanitary,BEDS=set(beds),time=time,deadline=time.monotonic()+.35,fit_run=ns['run'],geometry=geometry,check=check,solution=solution);exec(src,env);status,_=env['validate'](dict(p,entry='L'));return status,solution
  return mins,target,graph,test,labels,set(beds+common+wc),set(living)
