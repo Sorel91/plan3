@@ -182,36 +182,54 @@ def generate(q):
 def enhance(q, result):
  if q.get('mode')!='terrain':return result
  from shapely.ops import unary_union
+ from itertools import combinations
  W,H=round(float(q['w'])*50-40),round(float(q['h'])*50-40)
  cap=float(q['w'])*float(q['h'])*(1-float(q.get('court',40))/100)
  mins,_,_,test,_,_,_=configure(q,W,H)
  def shape(rs):
   return unary_union([box(x,y,x+w,y+h).buffer(10,join_style=2) for _,x,y,w,h in rs]).buffer(4,join_style=2).buffer(-4,join_style=2)
- def cost(f):
-  return f.length/50+len(f.exterior.coords)*.6
+ def cost(rs,f):
+  c=list(f.simplify(.001).exterior.coords)
+  angles=sum(abs((b[0]-a[0])*(d[1]-b[1])-(b[1]-a[1])*(d[0]-b[0]))>1e-6 for a,b,d in zip(c[:-1],c[1:],c[2:]+c[1:2]))
+  axes=sum(len({r[i]+d*r[i+2] for r in rs for d in (0,1)}) for i in (1,2))
+  short=sum(0<abs(a[0]-b[0])+abs(a[1]-b[1])<50 for a,b in zip(c,c[1:]))
+  return angles+f.length/50*.12+axes*.35+short*1.5+5*f.length/(4*f.area**.5)
  for item in result['plans']:
-  original=item['plan'];best=original;rs=original['rooms'];f=shape(rs);initial=cost(f)
-  for step in range(3):
-   candidates=[]
-   for i,(k,x,y,w,h) in enumerate(rs):
-    for axis in (0,1):
-     lo,hi=(x,x+w) if axis==0 else (y,y+h)
-     axes={v for j,r in enumerate(rs) if j!=i for v in (r[axis+1],r[axis+1]+r[axis+3])}
-     for side,old in enumerate((lo,hi)):
-      for new in axes:
-       if not 0<abs(new-old)<=35:continue
-       a,b=(new,hi) if side==0 else (lo,new)
-       z=list(rs[i]);z[axis+1]=a;z[axis+3]=b-a
-       if min(z[3:])<mins[k][1] or z[3]*z[4]<max(mins[k][0],w*h):continue
-       if a<0 or b>(W if axis==0 else H):continue
-       _,X,Y,U,V=z
-       if any(j!=i and not(X+U+6<=u or u+c+6<=X or Y+V+6<=v or v+d+6<=Y) for j,(_,u,v,c,d) in enumerate(rs)):continue
-       rr=[list(t) for t in rs];rr[i]=z;ff=shape(rr)
-       if ff.geom_type!='Polygon' or ff.interiors or ff.area/2500>cap or cost(ff)>=cost(f)-.01:continue
-       candidates.append((cost(ff),rr,ff))
+  original=item['plan'];best=original;rs=original['rooms'];f=shape(rs);initial=cost(rs,f)
+  deadline=time.monotonic()+2
+  for step in range(12):
+   if time.monotonic()>deadline:break
+   candidates=[];current=cost(rs,f)
+   for axis in (0,1):
+    axes=sorted({r[axis+1]+d*r[axis+3] for r in rs for d in (0,1)})
+    for a,b in combinations(axes,2):
+     if time.monotonic()>deadline:break
+     if not 6<b-a<=150:continue
+     for old,new in ((a,b),(b,a)):
+      group={old}
+      while True:
+       expanded=group|{x for x in axes if any(abs(x-y)==6 for y in group)}
+       if expanded==group:break
+       group=expanded
+      if new in group:continue
+      rr=[]
+      for r in rs:
+       z=list(r);lo=r[axis+1];hi=lo+r[axis+3]
+       lo+=new-old if lo in group else 0;hi+=new-old if hi in group else 0
+       z[axis+1]=lo;z[axis+3]=hi-lo;rr.append(z)
+      if any(min(r[3:])<mins[r[0]][1] or r[3]*r[4]<mins[r[0]][0] for r in rr):continue
+      if any(not(x+w+6<=u or u+c+6<=x or y+h+6<=v or v+d+6<=y) for (_,x,y,w,h),(_,u,v,c,d) in combinations(rr,2)):continue
+      X=min(r[1] for r in rr);Y=min(r[2] for r in rr)
+      rr=[[k,x-X,y-Y,w,h] for k,x,y,w,h in rr]
+      if max(x+w for k,x,y,w,h in rr)>W or max(y+h for k,x,y,w,h in rr)>H:continue
+      ff=shape(rr)
+      if ff.geom_type!='Polygon' or ff.interiors or ff.area/2500>cap:continue
+      score=cost(rr,ff)
+      if score<current-.01:candidates.append((score,rr,ff))
    changed=False
-   for _,rr,ff in sorted(candidates,key=lambda t:t[0])[:8]:
-    try:status,p=test(dict(rooms=rr,doors=original['doors'],score=original.get('score',0)+cost(ff)-initial))
+   for score,rr,ff in sorted(candidates,key=lambda t:t[0])[:25]:
+    if time.monotonic()>deadline:break
+    try:status,p=test(dict(rooms=rr,doors=original['doors'],score=original.get('score',0)+score-initial))
     except Exception:continue
     if not p:continue
     if q['entry']=='yes':
@@ -221,7 +239,7 @@ def enhance(q, result):
     best=p;rs=rr;f=ff;changed=True;break
    if not changed:break
   if best is not original:
-   item['original_plan']=original;item['plan']=best;item['regularization']={'before':round(initial,2),'after':round(cost(f),2)}
+   item['original_plan']=original;item['plan']=best;item['regularization']={'before':round(initial,2),'after':round(cost(rs,f),2)}
  return result
 
 def generate_v16(q):
