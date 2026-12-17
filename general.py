@@ -38,6 +38,24 @@ def configure(q,W,H):
    solution.update(candidate)
    return True
   for k,j''')
+ if q.get('mode')=='terrain':
+  a=src.index(' def sides(k):'); b=src.index(' windows=[]',a)
+  src=src[:a]+''' def sides(k):
+  x,y,X,Y=d[k].bounds; out=[]
+  for o,f,a,b,s in [('v',x,y,Y,1),('v',X,y,Y,-1),('h',y,x,X,1),('h',Y,x,X,-1)]:
+   spans=[(a,b)]
+   for j,r in d.items():
+    if j==k:continue
+    u,v,U,V=r.bounds
+    blocked=None
+    if o=='v' and (u<f if s==1 else U>f) and (U>=f-35 if s==1 else u<=f+35):blocked=(v-10,V+10)
+    if o=='h' and (v<f if s==1 else V>f) and (V>=f-35 if s==1 else v<=f+35):blocked=(u-10,U+10)
+    if blocked:
+     c,e=blocked
+     spans=[z for l,r in spans for z in [(l,min(r,c)),(max(l,e),r)] if z[1]>z[0]]
+   out.extend((o,f,l,r,s) for l,r in spans)
+  return out
+'''+src[b:]
  fs=inspect.getsource(f.run).replace("'A' if k in 'ABC' else 'D' if k in 'DE' else k","KINDS[k]")
  kinds={k:'A' for k in beds};kinds.update({k:'D' for k in baths});kinds.update({k:'J' for k in wc});kinds.update({k:'L' for k in living});kinds.update(K='K',P='P',Q='Q');ns=dict(vars(f),KINDS=kinds);ns['spec']=dict(f.spec,J=[('WC',20,35,30),('lave-mains',20,15,30)]);exec(fs,ns)
  def test(p):
