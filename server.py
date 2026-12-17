@@ -178,12 +178,83 @@ def generate(q):
    if a:variants.append(a)
   for a in variants:out.append(dict(source='Calcul dynamique',labels=labels,dimensions=[w,h],privacy=privacy,plan=a,**{k:int(q[k]) for k in fields}))
  return dict(plans=select(out),catalog=[] if out else select(matches),counts=dict(c),seconds=round(time.monotonic()-start,2),note='Contrôles du moteur historique : géométrie, portes, fenêtres et passage de 60 cm sans mobilier. Audit indépendant complet non encore intégré aux nouveaux calculs.')
+
+def enhance(q, result):
+ if q.get('mode')!='terrain':return result
+ from shapely.ops import unary_union
+ W,H=round(float(q['w'])*50-40),round(float(q['h'])*50-40)
+ cap=float(q['w'])*float(q['h'])*(1-float(q.get('court',40))/100)
+ mins,_,_,test,_,_,_=configure(q,W,H)
+ def shape(rs):
+  return unary_union([box(x,y,x+w,y+h).buffer(10,join_style=2) for _,x,y,w,h in rs]).buffer(4,join_style=2).buffer(-4,join_style=2)
+ def cost(f):
+  return f.length/50+len(f.exterior.coords)*.6
+ for item in result['plans']:
+  original=item['plan'];best=original;rs=original['rooms'];f=shape(rs);initial=cost(f)
+  for step in range(3):
+   candidates=[]
+   for i,(k,x,y,w,h) in enumerate(rs):
+    for axis in (0,1):
+     lo,hi=(x,x+w) if axis==0 else (y,y+h)
+     axes={v for j,r in enumerate(rs) if j!=i for v in (r[axis+1],r[axis+1]+r[axis+3])}
+     for side,old in enumerate((lo,hi)):
+      for new in axes:
+       if not 0<abs(new-old)<=35:continue
+       a,b=(new,hi) if side==0 else (lo,new)
+       z=list(rs[i]);z[axis+1]=a;z[axis+3]=b-a
+       if min(z[3:])<mins[k][1] or z[3]*z[4]<max(mins[k][0],w*h):continue
+       if a<0 or b>(W if axis==0 else H):continue
+       _,X,Y,U,V=z
+       if any(j!=i and not(X+U+6<=u or u+c+6<=X or Y+V+6<=v or v+d+6<=Y) for j,(_,u,v,c,d) in enumerate(rs)):continue
+       rr=[list(t) for t in rs];rr[i]=z;ff=shape(rr)
+       if ff.geom_type!='Polygon' or ff.interiors or ff.area/2500>cap or cost(ff)>=cost(f)-.01:continue
+       candidates.append((cost(ff),rr,ff))
+   changed=False
+   for _,rr,ff in sorted(candidates,key=lambda t:t[0])[:8]:
+    try:status,p=test(dict(rooms=rr,doors=original['doors'],score=original.get('score',0)+cost(ff)-initial))
+    except Exception:continue
+    if not p:continue
+    if q['entry']=='yes':
+     p=entrance(p)
+     if not p:continue
+    p['outline']=list(ff.exterior.coords);p['emprise']=round(ff.area/2500,2)
+    best=p;rs=rr;f=ff;changed=True;break
+   if not changed:break
+  if best is not original:
+   item['original_plan']=original;item['plan']=best;item['regularization']={'before':round(initial,2),'after':round(cost(f),2)}
+ return result
+
+def generate_v16(q):
+ result=generate(q)
+ if result['plans'] or result['catalog']:
+  try:return enhance(q,result)
+  except Exception:return result
+ result['recommendations']=[]
+ variants=[];seen=set()
+ for beds in range(int(q['beds']),0,-1):
+  for suites in range(min(beds,int(q['suites'])),-1,-1):
+   for wc in range(int(q['wc']),-1,-1):
+    for baths in range(int(q['baths']),0 if int(q['baths']) else -1,-1):
+     for living in range(int(q['living']),0,-1):
+      t=(beds,suites,living,baths,wc)
+      if t==tuple(int(q[k]) for k in ('beds','suites','living','baths','wc')):continue
+      variants.append((int(q['beds'])-beds, (int(q['suites'])-suites)*2+(int(q['wc'])-wc)+(int(q['baths'])-baths)*3+(int(q['living'])-living)*3,t))
+ for _,__,t in sorted(variants)[:3]:
+  alt=dict(q,**dict(zip(('beds','suites','living','baths','wc'),t)))
+  try:r=generate(alt)
+  except Exception:continue
+  if r['plans'] or r['catalog']:
+   result['recommendations'].append({'config':alt,'plans':r['plans'] or r['catalog']})
+   break
+ result['note']+=' Alternatives recherchées à terrain et cour constants ; absence de résultat ne prouve pas une impossibilité.'
+ return result
+
 class Handler(SimpleHTTPRequestHandler):
  def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT),**kw)
  def do_POST(self):
   if self.path!='/api/generate':self.send_error(404);return
   try:
-   q=json.loads(self.rfile.read(int(self.headers['Content-Length'])));r=generate(q);status=200
+   q=json.loads(self.rfile.read(int(self.headers['Content-Length'])));r=generate_v16(q);status=200
   except Exception as e:r={'error':str(e)};status=400
   b=json.dumps(r).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
 if __name__=='__main__':HTTPServer(('0.0.0.0',int(__import__('os').environ.get('PORT','8000'))),Handler).serve_forever()
