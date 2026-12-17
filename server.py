@@ -8,12 +8,41 @@ import architectural_v8 as g, architectural_v9 as v
 from general import configure
 from shapely.geometry import box
 CAT=json.loads((ROOT/'catalog.json').read_text())
+def kind(k):
+ return 'B' if k in 'ABCFGIMN' else 'D' if k in 'DEHOUVWX' else 'L' if k in 'LRT' else 'P' if k in 'PQ' else 'J' if k in 'JYZ' else k
+def features(p):
+ rs=p['rooms']; W=max(x+w for k,x,y,w,h in rs); H=max(y+h for k,x,y,w,h in rs)
+ edges=Counter(tuple(sorted((kind(a),kind(b)))) for a,b in p['doors']); variants=[]
+ for flipx,flipy in [(0,0),(1,0),(0,1),(1,1)]:
+  cells=[]
+  for i in range(12):
+   for j in range(12):
+    X=(i+.5)*W/12;Y=(j+.5)*H/12
+    if flipx:X=W-X
+    if flipy:Y=H-Y
+    cells.append(next((kind(k) for k,x,y,w,h in rs if x<=X<=x+w and y<=Y<=y+h),'#'))
+  variants.append(cells)
+ return edges,variants
+def distance(a,b):
+ ea,va=a;eb,vb=b
+ spatial=min(sum(x!=y for x,y in zip(va[0],v))/144 for v in vb)
+ graph=sum((ea-eb).values())+sum((eb-ea).values());graph/=max(1,sum(ea.values())+sum(eb.values()))
+ return .75*spatial+.25*graph
+def select(items,limit=5,threshold=.19):
+ if not items:return []
+ items=sorted(items,key=lambda a:a['plan'].get('score',0)); fs=[features(a['plan']) for a in items]; chosen=[0]; remaining=set(range(1,len(items)))
+ while remaining and len(chosen)<limit:
+  ds={i:min(distance(fs[i],fs[j]) for j in chosen) for i in remaining};i=max(ds,key=lambda i:(ds[i],-i))
+  if ds[i]<threshold:break
+  chosen.append(i);remaining.remove(i)
+ return [items[i] for i in chosen]
+
 def entrance(p):
  _,x,y,w,h=next(r for r in p['rooms'] if r[0]=='L'); k,j,o,f,z,s,sg=next(a for a in p['openings'] if a[1] is None)
  if k!='L':return
  obs=[box(*q) for _,b,a in p['full_furniture']['L'] for q in (b,a)]
  for width,depth in [(70,90),(75,85),(65,95),(60,100)]:
-  if (w*h-width*depth)/2500<25:continue
+  if (w*h-width*depth)/2500<18:continue
   for t in range(math.ceil(z+s-width),math.floor(z)+1,2):
    X,Y=(t,f if sg>0 else f-depth) if o=='h' else (f if sg>0 else f-depth,t)
    u,b=(width,depth) if o=='h' else (depth,width); r=box(X,Y,X+u,Y+b)
@@ -68,8 +97,15 @@ def generate(q):
   seen.add(key);c['geometry']+=1
   score=sum(((a[3]*a[4]/2500-g.target[a[0]])/g.target[a[0]])**2 for a in r)+(privacy*3 if q['privacy']!='flex' else 0)
   pool.append((score,privacy,dict(rooms=r,doors=e,score=score)))
- for score,privacy,p in sorted(pool,key=lambda a:a[0]):
-  if time.monotonic()-start>8 or c['tested']>=35 or len(out)>=5:break
+ ranked=sorted(pool,key=lambda a:a[0]); ordered=[]; signatures=[]
+ for item in ranked:
+  f=features(item[2])
+  if not signatures or min(distance(f,t) for t in signatures)>=.12:
+   ordered.append(item);signatures.append(f)
+  if len(ordered)>=100:break
+ ordered.extend(a for a in ranked if a not in ordered)
+ for score,privacy,p in ordered:
+  if time.monotonic()-start>8 or c['tested']>=100 or len(out)>=35:break
   c['tested']+=1;status,z,_=(*test(p),None)
   if not z:c[status]+=1;continue
   c['accepted']+=1
@@ -78,7 +114,7 @@ def generate(q):
    a=entrance(z)
    if a:variants.append(a)
   for a in variants:out.append(dict(source='Calcul dynamique',labels=labels,dimensions=[w,h],privacy=privacy,plan=a,**{k:int(q[k]) for k in fields}))
- return dict(plans=out[:5],catalog=matches,counts=dict(c),seconds=round(time.monotonic()-start,2),note='Contrôles du moteur historique : géométrie, portes, fenêtres, mobilier et passage de 60 cm. Audit indépendant complet non encore intégré aux nouveaux calculs.')
+ return dict(plans=select(out),catalog=[] if out else select(matches),counts=dict(c),seconds=round(time.monotonic()-start,2),note='Contrôles du moteur historique : géométrie, portes, fenêtres et passage de 60 cm sans mobilier. Audit indépendant complet non encore intégré aux nouveaux calculs.')
 class Handler(SimpleHTTPRequestHandler):
  def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT),**kw)
  def do_POST(self):
