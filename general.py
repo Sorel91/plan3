@@ -13,7 +13,8 @@ def configure(q,W,H):
  beds=list('ABCFGI MN'.replace(' ',''))[:b]; baths=list('DEHOUVWX')[:s+d];
  if s+d>8:raise ValueError('Maximum de huit salles d’eau au total.')
  wc=list('JYZ')[:j]; living=list('LRT')[:l]; private=dict(zip(beds[:s],baths[:s])); common=baths[s:]; halls=['P','Q']; public=set(living+halls); facade=set(beds+living+['K']); sanitary=set(baths+wc)
- mins={k:(30000,135) for k in beds};mins.update({k:(62500,175) for k in living});mins.update({k:(10000 if k in private.values() else 12500,90) for k in baths});mins.update({k:(3750,50) for k in wc});mins.update(K=(25000,120),P=(0,60),Q=(0,60));target={k:(15 if k in private else 13) for k in beds};target.update({k:30 for k in living});target.update({k:4.5 if k in private.values() else 6 for k in baths});target.update({k:2 for k in wc});target.update(K=12,P=5,Q=3)
+ mins={k:(27500 if k in private else 22500,125) for k in beds};mins.update({k:(45000,150) for k in living});mins.update({k:(7500 if k in private.values() else 8750,75) for k in baths});mins.update({k:(3750,50) for k in wc});mins.update(K=(15000,100),P=(0,45),Q=(0,45));target={k:(18 if k in private else 14) for k in beds};target.update({k:30 for k in living});target.update({k:4.5 if k in private.values() else 6 for k in baths});target.update({k:2 for k in wc});target.update(K=12,P=5,Q=3)
+
  labels={k:('Suite parentale' if k in private else 'Chambre') for k in beds};labels.update({k:'Salon' for k in living});labels.update({k:'SDE privée' if k in private.values() else 'SDB' for k in baths});labels.update({k:'WC' for k in wc});labels.update(K='Cuisine',P='Dégagement',Q='Dégagement')
  g.W,g.H,g.mins,g.target=W,H,mins,target
  src=GEN_SOURCE.replace("'ABCF LK'.replace(' ','')",'FACADE');g.gen.__globals__['FACADE']=facade;exec(src,g.__dict__)
