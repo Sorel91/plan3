@@ -150,6 +150,7 @@ class Handler(SimpleHTTPRequestHandler):
    if not self.admin_ok():return self.challenge()
    self.path='/checkout_test.html'
   elif route in ('/','/index.html'):self.path='/public.html'
+  elif route=='/assets/plan-6.png':self.path=route
   elif route=='/api/status':return self.reply({'status':STATE['status']})
   else:return self.send_error(404)
   super().do_GET()
