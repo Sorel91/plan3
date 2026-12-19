@@ -157,6 +157,19 @@ class Handler(SimpleHTTPRequestHandler):
  def reply(self,r):
   b=json.dumps(r).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_POST(self):
+  if self.path=='/api/contact':
+   try:
+    length=int(self.headers.get('Content-Length','0'))
+    if not 0<length<=8192:return self.send_error(400)
+    from planora_contact import send_contact
+    data=json.loads(self.rfile.read(length))
+    ip=self.headers.get('X-Forwarded-For',self.client_address[0]).split(',')[0].strip()
+    return self.reply(send_contact(data,ip))
+   except ValueError as exc:
+    return self.reply({'status':'error','error':str(exc)})
+   except Exception:
+    print('Planora contact failed',flush=True)
+    return self.reply({'status':'error','error':'Envoi momentanément indisponible'})
   if self.path=='/api/stripe/webhook':
    try:
     length=int(self.headers.get('Content-Length','0'))
