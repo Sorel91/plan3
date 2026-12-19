@@ -45,11 +45,11 @@ def search(q):
  if not (0<w<=100 and 0<h<=100 and 0<=court<100):raise ValueError('Dimensions ou cour invalides')
  cap=w*h*(1-court/100);pool=[]
  for id,counts,a,u,v,s,gs in DATA:
-  turn=not(u<=w and v<=h) and v<=w and u<=h
+  turn=v<=w and u<=h and (not(u<=w and v<=h) or (1-v/w)+(1-u/h)<(1-u/w)+(1-v/h))
   if turn:u,v=v,u
   if u>w or v>h or a>cap:continue
   penalty=sum(abs(x-y)*z for x,y,z in zip(counts,want,[3,2,2,2]))
-  pool.append((penalty+(cap-a)/cap,id,counts,a,u,v,s,gs,turn))
+  pool.append((penalty+2.5*((1-u/w)+(1-v/h))+.5*(cap-a)/cap,id,counts,a,u,v,s,gs,turn))
  pool.sort(key=lambda t:t[0]); candidates=[]
  for score,id,counts,a,u,v,s,gs,turn in pool[:350]:
   with sqlite3.connect(DB) as db:
