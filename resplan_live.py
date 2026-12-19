@@ -158,6 +158,8 @@ class Handler(SimpleHTTPRequestHandler):
  def busy(self):
   return self.reply({"status":"error","error":"Trop de demandes. Veuillez réessayer dans quelques minutes."},429)
 
+ def private_site(self):
+  return os.environ.get('PLANORA_PRIVATE_SITE','').lower() in ('1','true','yes')
  def admin_ok(self):
   secret=os.environ.get('ADMIN_PASSWORD','')
   # Preserve sandbox access, but require a strong separately configured password in live mode.
@@ -183,6 +185,7 @@ class Handler(SimpleHTTPRequestHandler):
   super().end_headers()
  def do_GET(self):
   route=urlsplit(self.path).path
+  if self.private_site() and not self.admin_ok():return self.challenge()
   if route in ('/admin','/admin/'):
    if not self.admin_ok():return self.challenge()
    self.path='/resplan.html'
@@ -197,6 +200,7 @@ class Handler(SimpleHTTPRequestHandler):
  def reply(self,r,status=200):
   b=json.dumps(r).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_POST(self):
+  if self.private_site() and self.path!='/api/stripe/webhook' and not self.admin_ok():return self.challenge()
   if self.path=='/api/contact':
    if self.limited('contact',5,60,600):return self.busy()
    try:
@@ -224,7 +228,7 @@ class Handler(SimpleHTTPRequestHandler):
   if self.path not in ('/api/search','/api/admin/search','/api/admin/pdf','/api/checkout','/api/admin/delivery-test'):return self.send_error(404)
   if self.path.startswith('/api/admin/'):
    if not self.admin_ok():return self.challenge()
-   if self.headers.get('Origin') not in ('https://www.planora.immo','https://planora.immo','https://atelier-plans.onrender.com'):
+   if self.headers.get('Origin') not in ('https://www.planora.immo','https://planora.immo','https://test.planora.immo','https://atelier-plans.onrender.com','https://planora-test.onrender.com'):
     return self.reply({'status':'error','error':'Origine administrative non autorisée'},403)
   if self.path=='/api/search' and self.limited('search',15,120,60):return self.busy()
   if self.path=='/api/checkout' and self.limited('checkout',8,100,600):return self.busy()
