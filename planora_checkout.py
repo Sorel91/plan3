@@ -9,8 +9,8 @@ from planora_store import request, digest
 BASE="https://www.planora.immo"
 def stripe_call(path, params=None, idem=None):
     key=os.environ.get("STRIPE_SECRET_KEY","")
-    if not key.startswith("sk_test_"):
-        raise ValueError("Paiement test indisponible")
+    if not key.startswith(("sk_test_","rk_test_","sk_live_","rk_live_")):
+        raise ValueError("Paiement indisponible")
     headers={"Authorization":"Bearer "+key,"Content-Type":"application/x-www-form-urlencoded"}
     if idem: headers["Idempotency-Key"]=idem
     data=urlencode(params).encode() if params is not None else None
@@ -27,10 +27,13 @@ def stripe_call(path, params=None, idem=None):
         detail=re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[email]", detail)
         detail=re.sub(r"(?:sk|rk|pk|whsec|cs|pi|acct|req)_[A-Za-z0-9_]+", "[redacted]", detail)
         print("Stripe API failure",e.code,code,detail[:400],flush=True)
-        raise ValueError("Stripe test: HTTP "+str(e.code)+" / "+code) from None
+        raise ValueError("Stripe: HTTP "+str(e.code)+" / "+code) from None
 
 def checkout(q):
-    if q.get("terms_accepted") is not True or q.get("terms_version")!="2026-12-19-test-v1":
+    key=os.environ.get("STRIPE_SECRET_KEY","")
+    live=key.startswith(("sk_live_","rk_live_"))
+    terms_version="2026-12-19-live-v1" if live else "2026-12-19-test-v1"
+    if q.get("terms_accepted") is not True or q.get("terms_version")!=terms_version:
         raise ValueError("Veuillez accepter les CGV en vigueur.")
     token=str(q.get("search_token",""))
     email=str(q.get("email","")).strip()
@@ -40,20 +43,19 @@ def checkout(q):
     rows=request("planora_searches",query="?token_hash=eq."+digest(token)+"&expires_at=gt.now()&select=id")
     if not rows: raise ValueError("Recherche expirée, veuillez recommencer")
     sid=rows[0]["id"]
-    key=os.environ.get("STRIPE_SECRET_KEY","")
-    if not key.startswith("sk_test_"): raise ValueError("Paiement test indisponible")
+    if not key.startswith(("sk_test_","rk_test_","sk_live_","rk_live_")): raise ValueError("Paiement indisponible")
     order_token=hmac.new(key.encode(),(token+":"+req).encode(),hashlib.sha256).hexdigest()
     existing=request("planora_orders",query="?request_key=eq."+req)
     if not existing:
         oid=str(uuid.uuid4())
-        params={"mode":"payment","allowed_payment_method_types[0]":"card","line_items[0][price_data][currency]":"eur","line_items[0][price_data][unit_amount]":"499","line_items[0][price_data][product_data][name]":"Planora - Dossier maison PDF (TEST)","line_items[0][quantity]":"1","customer_email":email,"client_reference_id":oid,"metadata[order_id]":oid,"metadata[terms_version]":"2026-12-19-test-v1","metadata[terms_accepted_at]":datetime.now(timezone.utc).isoformat(),"success_url":BASE+"/?payment=test-success","cancel_url":BASE+"/?payment=cancelled"}
+        params={"mode":"payment","allowed_payment_method_types[0]":"card","line_items[0][price_data][currency]":"eur","line_items[0][price_data][unit_amount]":"499","line_items[0][price_data][product_data][name]":"Planora - Dossier maison PDF"+(" (TEST)" if not live else ""),"line_items[0][quantity]":"1","customer_email":email,"client_reference_id":oid,"metadata[order_id]":oid,"metadata[terms_version]":terms_version,"metadata[terms_accepted_at]":datetime.now(timezone.utc).isoformat(),"success_url":BASE+"/?payment="+("success" if live else "test-success"),"cancel_url":BASE+"/?payment=cancelled"}
         try:
-            existing=request("planora_orders","POST",{"id":oid,"search_id":sid,"request_key":req,"token_hash":digest(order_token),"email":email,"stripe_parameters":params})
+            existing=request("planora_orders","POST",{"id":oid,"search_id":sid,"request_key":req,"token_hash":digest(order_token),"email":email,"livemode":live,"stripe_parameters":params})
         except Exception:
             existing=request("planora_orders",query="?request_key=eq."+req)
             if not existing: raise
     order=existing[0]
-    if order.get("stripe_parameters",{}).get("metadata[terms_version]")!="2026-12-19-test-v1":
+    if order.get("stripe_parameters",{}).get("metadata[terms_version]")!=terms_version:
         raise ValueError("Veuillez relancer la recherche pour accepter les CGV en vigueur.")
     if order["search_id"]!=sid or order["email"]!=email or not hmac.compare_digest(order["token_hash"],digest(order_token)):
         raise ValueError("Commande invalide")
@@ -65,10 +67,10 @@ def checkout(q):
             params["allowed_payment_method_types[0]"]=params.pop("payment_method_types[0]")
             request("planora_orders","PATCH",{"stripe_parameters":params},query="?id=eq."+order["id"])
         session=stripe_call("checkout/sessions",params,"planora-v2-"+order["id"])
-        if session.get("livemode") or session.get("amount_total")!=499 or session.get("currency")!="eur":
+        if bool(session.get("livemode"))!=live or session.get("amount_total")!=499 or session.get("currency")!="eur":
             raise ValueError("Session Stripe invalide")
         request("planora_orders","PATCH",{"stripe_session_id":session["id"]},query="?id=eq."+order["id"])
-    if session.get("livemode") or session.get("amount_total")!=499 or session.get("currency")!="eur" or session.get("status")!="open" or not session.get("url"):
+    if bool(session.get("livemode"))!=live or session.get("amount_total")!=499 or session.get("currency")!="eur" or session.get("status")!="open" or not session.get("url"):
         raise ValueError("Session indisponible")
     return {"status":"ready","url":session["url"]}
 
@@ -82,17 +84,18 @@ def webhook(raw, signature):
     expected=hmac.new(secret.encode(),str(timestamp).encode()+b"."+raw,hashlib.sha256).hexdigest()
     if not any(hmac.compare_digest(expected,v) for k,v in fields if k=="v1"): raise ValueError("Invalid signature")
     event=json.loads(raw)
-    if event.get("livemode"): raise ValueError("Live event rejected")
+    live=os.environ.get("STRIPE_SECRET_KEY","").startswith(("sk_live_","rk_live_"))
+    if bool(event.get("livemode"))!=live: raise ValueError("Webhook mode mismatch")
     if event.get("type") not in ("checkout.session.completed","checkout.session.async_payment_succeeded","checkout.session.expired","checkout.session.async_payment_failed"):
         return
     session_id=event["data"]["object"]["id"]
-    if not re.fullmatch(r"cs_test_[A-Za-z0-9_]+",session_id): raise ValueError("Invalid session")
+    if not re.fullmatch(r"cs_(?:test|live)_[A-Za-z0-9_]+",session_id): raise ValueError("Invalid session")
     session=stripe_call("checkout/sessions/"+session_id)
     oid=str(uuid.UUID(session["metadata"]["order_id"]))
     rows=request("planora_orders",query="?id=eq."+oid)
     if not rows: raise ValueError("Order not found")
     order=rows[0]
-    if session.get("livemode") or order["livemode"] or session.get("amount_total")!=order["amount"] or session.get("currency")!=order["currency"] or session.get("client_reference_id")!=oid or order.get("stripe_session_id") not in (None,session_id):
+    if bool(session.get("livemode"))!=live or bool(order["livemode"])!=live or session.get("amount_total")!=order["amount"] or session.get("currency")!=order["currency"] or session.get("client_reference_id")!=oid or order.get("stripe_session_id") not in (None,session_id):
         raise ValueError("Order mismatch")
     state="paid" if session.get("payment_status")=="paid" else "expired" if session.get("status")=="expired" else "pending"
     request("rpc/planora_record_payment","POST",{"p_event":event["id"],"p_order":oid,"p_session":session_id,"p_state":state})
