@@ -43,14 +43,21 @@ def search(q):
  if STATE['status']!='ready':return dict(STATE)
  w,h=float(q['w']),float(q['h']);court=float(q['court']);want=[int(q[k]) for k in ('beds','baths','living','kitchen')]
  if not (0<w<=100 and 0<h<=100 and 0<=court<100):raise ValueError('Dimensions ou cour invalides')
- cap=w*h*(1-court/100);pool=[]
+ cars=int(q.get('cars',0))
+ if cars not in (0,1,2):raise ValueError('Stationnement invalide')
+ # Direct street access, conservative full-width front setback, 0.9m pedestrian passage.
+ setback=5.5 if cars else 0
+ if cars and (w<2.5*cars+.9 or h<=setback):return {'status':'ready','matches':0,'exact':0,'exact_shown':0,'plans':[]}
+ usable_h=h-setback
+ cap=w*h*(1-court/100)-12.5*cars;pool=[]
+ if cap<=0:return {'status':'ready','matches':0,'exact':0,'exact_shown':0,'plans':[]}
  target=min(cap,1.22*(14*want[0]+5*want[1]+30*want[2]+12*want[3]))
  # Prefer native building dimensions close to requested parcel, retaining courtyard constraint.
  def fit(u,v):return (1-u/w)+(1-v/h)
  for id,counts,a,u,v,s,gs in DATA:
-  turn=v<=w and u<=h and (not(u<=w and v<=h) or (1-v/w)+(1-u/h)<(1-u/w)+(1-v/h))
+  turn=v<=w and u<=usable_h and (not(u<=w and v<=usable_h) or (1-v/w)+(1-u/h)<(1-u/w)+(1-v/h))
   if turn:u,v=v,u
-  if u>w or v>h or a>cap:continue
+  if u>w or v>usable_h or a>cap:continue
   penalty=sum(abs(x-y)*z for x,y,z in zip(counts,want,[3,2,2,2]))
   pool.append((penalty+4*fit(u,v)+.25*abs(math.log(a/target)),id,counts,a,u,v,s,gs,turn))
  pool.sort(key=lambda t:(t[2]!=want,t[0])); candidates=[]; exact_valid=0; alternative_valid=0; skipped=0
@@ -65,7 +72,8 @@ def search(q):
    if turn:gs={k:rotate(g,90,origin=(0,0)) for k,g in gs.items()}
    bounds=[g.bounds for g in gs.values() if not g.is_empty]
    x=min(b[0] for b in bounds);y=min(b[1] for b in bounds)
-   gs={k:translate(g,(w-u)/2-x,(h-v)/2-y) for k,g in gs.items()}
+   oy=(usable_h-v)/2
+   gs={k:translate(g,(w-u)/2-x,oy-y) for k,g in gs.items()}
    rooms=[(k,g) for k in KEYS for g in parts(gs.get(k))]
    minimum={'bedroom':(9,2.5),'living':(18,3),'kitchen':(6,2),'bathroom':(3,1.5)}
    if any(g.area<minimum[k][0] or min(g.bounds[2]-g.bounds[0],g.bounds[3]-g.bounds[1])<minimum[k][1] for k,g in rooms):continue
@@ -81,7 +89,7 @@ def search(q):
    sig=np.zeros((16,16),dtype=int)
    for i in range(16):
     for j in range(16):
-     pt=Point((w-u)/2+(j+.5)*u/16,(h-v)/2+(i+.5)*v/16)
+     pt=Point((w-u)/2+(j+.5)*u/16,oy+(i+.5)*v/16)
      for k,g in rooms:
       if g.covers(pt):sig[i,j]=KEYS.index(k)+1;break
    candidates.append((score,id,counts,a,u,v,gs,sig))
@@ -96,7 +104,7 @@ def search(q):
  while candidates and len(selected)<15:
   best=min(range(len(candidates)),key=lambda i:(candidates[i][2]!=want,candidates[i][0]-.65*min((dist(candidates[i][-1],t[-1]) for t in selected),default=0)))
   selected.append(candidates.pop(best))
- return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
+ return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),parking=[dict(x=.1+2.5*i,y=h-5,w=2.5,h=5) for i in range(cars)],building_y=round(h-((usable_h-v)/2+v),3),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
 class Handler(SimpleHTTPRequestHandler):
  def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT),**kw)
  def end_headers(self):
