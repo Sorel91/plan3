@@ -1,5 +1,6 @@
 import os, json, base64, uuid
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 from datetime import datetime, timezone
 from planora_store import request
 from planora_pdf import generate_pdf
@@ -30,5 +31,19 @@ def deliver(order_id):
         request("planora_orders","PATCH",{"delivery_status":"sent","delivery_id":result["id"],"delivered_at":datetime.now(timezone.utc).isoformat()},query="?id=eq."+oid)
         return {"status":"sent"}
     except Exception as exc:
-        print("Planora delivery requires review",type(exc).__name__,flush=True)
-        raise ValueError("Envoi à vérifier dans Resend avant toute nouvelle tentative") from None
+        # Resend idempotency makes a retry safe even when the first response was lost.
+        # Release the claim so a transient HTTP/network failure cannot strand an order
+        # in "sending" forever.
+        try:
+            request("planora_orders","PATCH",{"delivery_status":"failed"},query="?id=eq."+oid+"&delivery_status=eq.sending")
+        except Exception:
+            print("Planora delivery status reset failed",flush=True)
+        if isinstance(exc,HTTPError):
+            try:
+                detail=exc.read(2048).decode("utf-8","replace")
+            except Exception:
+                detail=""
+            print("Planora Resend HTTP error",exc.code,detail,flush=True)
+        else:
+            print("Planora delivery failed",type(exc).__name__,str(exc)[:500],flush=True)
+        raise ValueError("Échec de l’envoi. La commande peut être relancée sans doublon.") from None
