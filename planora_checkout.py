@@ -22,7 +22,10 @@ def stripe_call(path, params=None, idem=None):
             code=re.sub(r"[^a-zA-Z0-9_]", "", str(err.get("code") or err.get("type") or "unknown"))[:80]
         except Exception:
             code="unknown"
-        print("Stripe API failure",e.code,code,flush=True)
+        detail=str(err.get("message","")) if "err" in locals() else ""
+        detail=re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[email]", detail)
+        detail=re.sub(r"(?:sk|rk|pk|whsec|cs|pi|acct|req)_[A-Za-z0-9_]+", "[redacted]", detail)
+        print("Stripe API failure",e.code,code,detail[:400],flush=True)
         raise ValueError("Stripe test: HTTP "+str(e.code)+" / "+code) from None
 
 def checkout(q):
