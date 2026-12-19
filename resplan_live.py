@@ -153,9 +153,18 @@ class Handler(SimpleHTTPRequestHandler):
  def reply(self,r):
   b=json.dumps(r).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_POST(self):
-  if self.path!='/api/search':return self.send_error(404)
+  if self.path not in ('/api/search','/api/admin/pdf'):return self.send_error(404)
+  if self.path=='/api/admin/pdf' and not self.admin_ok():return self.challenge()
   try:
-   result=search(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+   length=int(self.headers['Content-Length'])
+   if length>16384 or length<1:return self.send_error(400)
+   q=json.loads(self.rfile.read(length))
+   result=search(q)
+   if self.path=='/api/admin/pdf':
+    if not result.get('plans'):return self.send_error(422,'No plans available')
+    from planora_pdf import generate_pdf
+    b=generate_pdf(q,result['plans'])
+    self.send_response(200);self.send_header('Content-Type','application/pdf');self.send_header('Content-Disposition','attachment; filename="Planora-dossier.pdf"');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b);return
    if not self.admin_ok() and 'plans' in result:
     plans=result['plans'][:1]
     result={'status':'ready','plans':plans,'exact_shown':sum(p['exact'] for p in plans)}
