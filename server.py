@@ -275,4 +275,6 @@ class Handler(SimpleHTTPRequestHandler):
    q=json.loads(self.rfile.read(int(self.headers['Content-Length'])));r=generate_v16(q);status=200
   except Exception as e:r={'error':str(e)};status=400
   b=json.dumps(r).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
-if __name__=='__main__':HTTPServer(('0.0.0.0',int(__import__('os').environ.get('PORT','8000'))),Handler).serve_forever()
+if __name__=='__main__':
+ from resplan_live import run
+ run()
