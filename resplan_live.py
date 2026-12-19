@@ -73,10 +73,23 @@ def search(q):
    bounds=[g.bounds for g in gs.values() if not g.is_empty]
    x=min(b[0] for b in bounds);y=min(b[1] for b in bounds)
    oy=setback+(usable_h-v)/2
-   gs={k:translate(g,(w-u)/2-x,oy-y) for k,g in gs.items()}
-   if cars:
-    parking=[box(.1+2.5*i,0,.1+2.5*(i+1),5) for i in range(cars)]
-    if any(g.intersects(slot) for g in gs.values() for slot in parking):continue
+   parking=[box(.1+2.5*i,0,.1+2.5*(i+1),5) for i in range(cars)]
+   # Work in Cartesian coordinates: street at y=0. Test a 90cm pedestrian corridor.
+   placed=None
+   for ox in dict.fromkeys([(w-u)/2,0,w-u]):
+    trial={k:translate(g,ox-x,oy-y) for k,g in gs.items()}
+    if 'front_door' not in trial or trial['front_door'].is_empty:continue
+    if any(g.intersects(slot) for g in trial.values() for slot in parking):continue
+    occupied=unary_union(list(trial.values())+parking)
+    free=box(0,0,w,h).difference(occupied).buffer(-.45)
+    for component in parts(free):
+     if component.is_empty:continue
+     if component.bounds[1]>.451:continue
+     if component.distance(trial['front_door'])<=.55:
+      placed=trial;break
+    if placed is not None:break
+   if placed is None:continue
+   gs=placed
    rooms=[(k,g) for k in KEYS for g in parts(gs.get(k))]
    minimum={'bedroom':(9,2.5),'living':(18,3),'kitchen':(6,2),'bathroom':(3,1.5)}
    if any(g.area<minimum[k][0] or min(g.bounds[2]-g.bounds[0],g.bounds[3]-g.bounds[1])<minimum[k][1] for k,g in rooms):continue
@@ -92,7 +105,7 @@ def search(q):
    sig=np.zeros((16,16),dtype=int)
    for i in range(16):
     for j in range(16):
-     pt=Point((w-u)/2+(j+.5)*u/16,oy+(i+.5)*v/16)
+     pt=Point(ox+(j+.5)*u/16,oy+(i+.5)*v/16)
      for k,g in rooms:
       if g.covers(pt):sig[i,j]=KEYS.index(k)+1;break
    candidates.append((score,id,counts,a,u,v,gs,sig))
@@ -107,7 +120,7 @@ def search(q):
  while candidates and len(selected)<15:
   best=min(range(len(candidates)),key=lambda i:(candidates[i][2]!=want,candidates[i][0]-.65*min((dist(candidates[i][-1],t[-1]) for t in selected),default=0)))
   selected.append(candidates.pop(best))
- return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),parking=[dict(x=.1+2.5*i,y=h-5,w=2.5,h=5) for i in range(cars)],building_y=round(h-(setback+(usable_h-v)/2+v),3),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
+ return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),parking=[dict(x=.1+2.5*i,y=h-5,w=2.5,h=5) for i in range(cars)],building_x=round(min(g.bounds[0] for g in gs.values() if not g.is_empty),3),building_y=round(h-(setback+(usable_h-v)/2+v),3),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
 class Handler(SimpleHTTPRequestHandler):
  def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT),**kw)
  def end_headers(self):
