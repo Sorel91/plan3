@@ -5,7 +5,7 @@ import numpy as np
 import shapely.wkb
 from shapely.ops import unary_union
 from shapely.affinity import scale, rotate, translate
-from shapely.geometry import Point, mapping
+from shapely.geometry import Point, mapping, box
 ROOT=Path(__file__).parent
 KEYS=['bedroom','bathroom','living','kitchen']
 LAYERS=['inner','bedroom','bathroom','living','kitchen','balcony','wall','door','window','front_door']
@@ -72,8 +72,11 @@ def search(q):
    if turn:gs={k:rotate(g,90,origin=(0,0)) for k,g in gs.items()}
    bounds=[g.bounds for g in gs.values() if not g.is_empty]
    x=min(b[0] for b in bounds);y=min(b[1] for b in bounds)
-   oy=(usable_h-v)/2
+   oy=setback+(usable_h-v)/2
    gs={k:translate(g,(w-u)/2-x,oy-y) for k,g in gs.items()}
+   if cars:
+    parking=[box(.1+2.5*i,0,.1+2.5*(i+1),5) for i in range(cars)]
+    if any(g.intersects(slot) for g in gs.values() for slot in parking):continue
    rooms=[(k,g) for k in KEYS for g in parts(gs.get(k))]
    minimum={'bedroom':(9,2.5),'living':(18,3),'kitchen':(6,2),'bathroom':(3,1.5)}
    if any(g.area<minimum[k][0] or min(g.bounds[2]-g.bounds[0],g.bounds[3]-g.bounds[1])<minimum[k][1] for k,g in rooms):continue
@@ -104,7 +107,7 @@ def search(q):
  while candidates and len(selected)<15:
   best=min(range(len(candidates)),key=lambda i:(candidates[i][2]!=want,candidates[i][0]-.65*min((dist(candidates[i][-1],t[-1]) for t in selected),default=0)))
   selected.append(candidates.pop(best))
- return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),parking=[dict(x=.1+2.5*i,y=h-5,w=2.5,h=5) for i in range(cars)],building_y=round(h-((usable_h-v)/2+v),3),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
+ return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),parking=[dict(x=.1+2.5*i,y=h-5,w=2.5,h=5) for i in range(cars)],building_y=round(h-(setback+(usable_h-v)/2+v),3),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
 class Handler(SimpleHTTPRequestHandler):
  def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT),**kw)
  def end_headers(self):
