@@ -43,7 +43,7 @@ def checkout(q):
     existing=request("planora_orders",query="?request_key=eq."+req)
     if not existing:
         oid=str(uuid.uuid4())
-        params={"mode":"payment","payment_method_types[0]":"card","line_items[0][price_data][currency]":"eur","line_items[0][price_data][unit_amount]":"499","line_items[0][price_data][product_data][name]":"Planora - Dossier maison PDF (TEST)","line_items[0][quantity]":"1","customer_email":email,"client_reference_id":oid,"metadata[order_id]":oid,"success_url":BASE+"/?payment=test-success","cancel_url":BASE+"/?payment=cancelled"}
+        params={"mode":"payment","allowed_payment_method_types[0]":"card","line_items[0][price_data][currency]":"eur","line_items[0][price_data][unit_amount]":"499","line_items[0][price_data][product_data][name]":"Planora - Dossier maison PDF (TEST)","line_items[0][quantity]":"1","customer_email":email,"client_reference_id":oid,"metadata[order_id]":oid,"success_url":BASE+"/?payment=test-success","cancel_url":BASE+"/?payment=cancelled"}
         try:
             existing=request("planora_orders","POST",{"id":oid,"search_id":sid,"request_key":req,"token_hash":digest(order_token),"email":email,"stripe_parameters":params})
         except Exception:
@@ -55,7 +55,11 @@ def checkout(q):
     if order.get("stripe_session_id"):
         session=stripe_call("checkout/sessions/"+order["stripe_session_id"])
     else:
-        session=stripe_call("checkout/sessions",order["stripe_parameters"],"planora-"+order["id"])
+        params=dict(order["stripe_parameters"])
+        if "payment_method_types[0]" in params:
+            params["allowed_payment_method_types[0]"]=params.pop("payment_method_types[0]")
+            request("planora_orders","PATCH",{"stripe_parameters":params},query="?id=eq."+order["id"])
+        session=stripe_call("checkout/sessions",params,"planora-v2-"+order["id"])
         if session.get("livemode") or session.get("amount_total")!=499 or session.get("currency")!="eur":
             raise ValueError("Session Stripe invalide")
         request("planora_orders","PATCH",{"stripe_session_id":session["id"]},query="?id=eq."+order["id"])
