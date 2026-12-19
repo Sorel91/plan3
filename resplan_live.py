@@ -22,7 +22,7 @@ def load():
   path=ROOT/'ResPlan.zip'
   if not path.exists():
    urllib.request.urlretrieve('https://raw.githubusercontent.com/m-agour/ResPlan/main/ResPlan.zip',path)
-  if hashlib.sha256(path.read_bytes()).hexdigest()!='f718de8865e51bbe93b49b584798e3c536ed6b4b8a5d32f01b56812f389aeb46':raise ValueError('Archive différente de la version vérifiée')
+  if hashlib.file_digest(path.open('rb'),'sha256').hexdigest()!='f718de8865e51bbe93b49b584798e3c536ed6b4b8a5d32f01b56812f389aeb46':raise ValueError('Archive différente de la version vérifiée')
   with zipfile.ZipFile(path) as z:
    with z.open('ResPlan.pkl') as f: plans=Safe(f).load()
   for p in plans:
@@ -35,7 +35,9 @@ def load():
     DATA.append((p['id'],[len(parts(gs.get(k))) for k in KEYS],f.area*s*s,w,h,s,gs))
    except Exception:continue
   STATE.update(status='ready',total=len(DATA),raw=len(plans))
- except Exception as e:STATE.update(status='error',error=str(e))
+ except Exception as e:
+  print('ResPlan load error:',repr(e),flush=True)
+  STATE.update(status='error',error=str(e))
 def search(q):
  if STATE['status']!='ready':return dict(STATE)
  w,h=float(q['w']),float(q['h']);court=float(q['court']);want=[int(q[k]) for k in ('beds','baths','living','kitchen')]
@@ -69,8 +71,11 @@ def search(q):
  return {'status':'ready','matches':len(pool),'exact':sum(t[2]==want for t in pool),'plans':[dict(id=str(id),counts=counts,area=round(a,2),w=round(u,2),h=round(v,2),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
 class Handler(SimpleHTTPRequestHandler):
  def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT),**kw)
+ def end_headers(self):
+  self.send_header('Cache-Control','no-store')
+  super().end_headers()
  def do_GET(self):
-  if self.path=='/':self.path='/resplan.html'
+  if self.path.split('?')[0] in ('/','/index.html'):self.path='/resplan.html'
   if self.path=='/api/status':return self.reply(STATE)
   super().do_GET()
  def reply(self,r):
