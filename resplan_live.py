@@ -166,12 +166,19 @@ class Handler(SimpleHTTPRequestHandler):
    except Exception:
     print('Stripe webhook rejected or processing failed',flush=True)
     return self.send_error(400)
-  if self.path not in ('/api/search','/api/admin/search','/api/admin/pdf','/api/checkout'):return self.send_error(404)
+  if self.path not in ('/api/search','/api/admin/search','/api/admin/pdf','/api/checkout','/api/admin/delivery-test'):return self.send_error(404)
   if self.path.startswith('/api/admin/') and not self.admin_ok():return self.challenge()
   try:
    length=int(self.headers['Content-Length'])
    if length>16384 or length<1:return self.send_error(400)
    q=json.loads(self.rfile.read(length))
+   if self.path=='/api/admin/delivery-test':
+    from planora_store import request
+    from planora_delivery import deliver
+    rows=request('planora_orders',query='?payment_status=eq.paid&livemode=eq.false&order=paid_at.desc&limit=1&select=id')
+    if not rows:return self.reply({'status':'error','error':'Aucune commande test payée'})
+    try:return self.reply(deliver(rows[0]['id']))
+    except Exception:return self.reply({'status':'error','error':'Envoi à vérifier dans les journaux et Resend'})
    if self.path=='/api/checkout':
     if not self.admin_ok():return self.challenge()
     from planora_checkout import checkout
