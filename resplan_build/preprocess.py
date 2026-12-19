@@ -33,7 +33,7 @@ def load():
    try:
     gs={k:p[k] for k in LAYERS if p.get(k) is not None}
     if any(not g.is_valid for g in gs.values()):continue
-    f=unary_union(list(gs.values()));s=math.sqrt(p['net_area']/p['inner'].area)
+    f=unary_union(list(gs.values()));s=math.sqrt(float(p['area'])/f.area)
     x,y,X,Y=f.bounds;w,h=(X-x)*s,(Y-y)*s
     if not all(math.isfinite(v) and v>0 for v in (w,h,s)):continue
     db.execute('insert into plans values (?,?,?,?,?,?,?)',(str(p['id']),json.dumps([len(parts(gs.get(k))) for k in KEYS]),f.area*s*s,w,h,s,json.dumps({k:g.wkb_hex for k,g in gs.items()})))
