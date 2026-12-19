@@ -51,7 +51,7 @@ def search(q):
   penalty=sum(abs(x-y)*z for x,y,z in zip(counts,want,[3,2,2,2]))
   pool.append((penalty+(cap-a)/cap,id,counts,a,u,v,s,gs,turn))
  pool.sort(key=lambda t:t[0]); candidates=[]
- for score,id,counts,a,u,v,s,gs,turn in pool[:80]:
+ for score,id,counts,a,u,v,s,gs,turn in pool[:350]:
   with sqlite3.connect(DB) as db:
    raw=db.execute('select geom from plans where rowid=?',(gs,)).fetchone()[0]
   gs={k:shapely.wkb.loads(bytes.fromhex(v)) for k,v in json.loads(raw).items()}
@@ -60,6 +60,9 @@ def search(q):
   x,y,_,_=unary_union(list(gs.values())).bounds
   gs={k:translate(g,(w-u)/2-x,(h-v)/2-y) for k,g in gs.items()}
   rooms=[(k,g) for k in KEYS for g in parts(gs.get(k))]
+  minimum={'bedroom':(9,2.5),'living':(18,3),'kitchen':(6,2),'bathroom':(3,1.5)}
+  if any(g.area<minimum[k][0] or min(g.bounds[2]-g.bounds[0],g.bounds[3]-g.bounds[1])<minimum[k][1] for k,g in rooms):continue
+  if len(rooms)!=sum(counts):continue
   sig=np.zeros((16,16),dtype=int)
   for i in range(16):
    for j in range(16):
@@ -67,12 +70,13 @@ def search(q):
     for k,g in rooms:
      if g.covers(pt):sig[i,j]=KEYS.index(k)+1;break
   candidates.append((score,id,counts,a,u,v,gs,sig))
+  if len(candidates)>=80:break
  def dist(a,b):return min(float(np.mean(a!=v)) for v in (b,b[::-1],b[:,::-1],b[::-1,::-1]))
  selected=[]
  while candidates and len(selected)<15:
   best=min(range(len(candidates)),key=lambda i:candidates[i][0]-.65*min((dist(candidates[i][-1],t[-1]) for t in selected),default=0))
   selected.append(candidates.pop(best))
- return {'status':'ready','matches':len(pool),'exact':sum(t[2]==want for t in pool),'plans':[dict(id=str(id),counts=counts,area=round(a,2),w=round(u,2),h=round(v,2),labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
+ return {'status':'ready','matches':len(pool),'exact':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,area=round(a,2),w=round(u,2),h=round(v,2),labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
 class Handler(SimpleHTTPRequestHandler):
  def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT),**kw)
  def end_headers(self):
