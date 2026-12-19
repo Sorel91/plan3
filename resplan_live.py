@@ -45,6 +45,7 @@ def search(q):
  if not (0<w<=100 and 0<h<=100 and 0<=court<100):raise ValueError('Dimensions ou cour invalides')
  cars=int(q.get('cars',0))
  if cars not in (0,1,2):raise ValueError('Stationnement invalide')
+ if any(n<0 or n>50 for n in want) or not any(want):raise ValueError('Nombre de pièces invalide')
  # Direct street access, conservative full-width front setback, 0.9m pedestrian passage.
  setback=5.5 if cars else 0
  if cars and (w<2.5*cars+.9 or h<=setback):return {'status':'ready','matches':0,'exact':0,'exact_shown':0,'plans':[]}
@@ -124,7 +125,39 @@ def search(q):
  return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),parking=[dict(x=.1+2.5*i,y=h-5,w=2.5,h=5) for i in range(cars)],building_x=round(min(g.bounds[0] for g in gs.values() if not g.is_empty),3),building_y=round(h-(setback+(usable_h-v)/2+v),3),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
 import base64, hmac
 from urllib.parse import urlsplit
+import time
+from collections import deque
+from ipaddress import ip_address
+_RATE_LOCK=threading.Lock()
+_RATE={}
+_SEARCH_SLOTS=threading.BoundedSemaphore(2)
+def rate_allowed(key,limit,window):
+ now=time.monotonic()
+ with _RATE_LOCK:
+  for k,v in list(_RATE.items()):
+   if not v or now-v[-1]>=3600: _RATE.pop(k,None)
+  if key not in _RATE and len(_RATE)>=10000:return False
+  q=_RATE.setdefault(key,deque())
+  while q and now-q[0]>=window:q.popleft()
+  if len(q)>=limit:return False
+  q.append(now)
+  return True
+def guarded_search(q):
+ if not _SEARCH_SLOTS.acquire(blocking=False):
+  return {'status':'error','error':'Service occupé. Réessayez dans quelques secondes.'}
+ try:return search(q)
+ finally:_SEARCH_SLOTS.release()
 class Handler(SimpleHTTPRequestHandler):
+ def rate_ip(self):
+  # Render proxy header: prefer rightmost forwarded address; global limits remain independent.
+  raw=self.headers.get("X-Forwarded-For",self.client_address[0]).split(",")[-1].strip()
+  try:return str(ip_address(raw))
+  except ValueError:return self.client_address[0]
+ def limited(self,route,limit,global_limit,window):
+  return not (rate_allowed((route,self.rate_ip()),limit,window) and rate_allowed((route,"global"),global_limit,window))
+ def busy(self):
+  return self.reply({"status":"error","error":"Trop de demandes. Veuillez réessayer dans quelques minutes."},429)
+
  def admin_ok(self):
   secret=os.environ.get('ADMIN_PASSWORD','')
   expected='Basic '+base64.b64encode(('admin:'+secret).encode()).decode()
@@ -140,6 +173,10 @@ class Handler(SimpleHTTPRequestHandler):
  def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT),**kw)
  def end_headers(self):
   self.send_header('Cache-Control','no-store')
+  self.send_header('X-Content-Type-Options','nosniff')
+  self.send_header('X-Frame-Options','DENY')
+  self.send_header('Referrer-Policy','strict-origin-when-cross-origin')
+  self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
   super().end_headers()
  def do_GET(self):
   route=urlsplit(self.path).path
@@ -154,10 +191,11 @@ class Handler(SimpleHTTPRequestHandler):
   elif route=='/api/status':return self.reply({'status':STATE['status']})
   else:return self.send_error(404)
   super().do_GET()
- def reply(self,r):
-  b=json.dumps(r).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
+ def reply(self,r,status=200):
+  b=json.dumps(r).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_POST(self):
   if self.path=='/api/contact':
+   if self.limited('contact',5,60,600):return self.busy()
    try:
     length=int(self.headers.get('Content-Length','0'))
     if not 0<length<=8192:return self.send_error(400)
@@ -182,10 +220,13 @@ class Handler(SimpleHTTPRequestHandler):
     return self.send_error(400)
   if self.path not in ('/api/search','/api/admin/search','/api/admin/pdf','/api/checkout','/api/admin/delivery-test'):return self.send_error(404)
   if self.path.startswith('/api/admin/') and not self.admin_ok():return self.challenge()
+  if self.path=='/api/search' and self.limited('search',15,120,60):return self.busy()
+  if self.path=='/api/checkout' and self.limited('checkout',8,100,600):return self.busy()
   try:
    length=int(self.headers['Content-Length'])
    if length>16384 or length<1:return self.send_error(400)
    q=json.loads(self.rfile.read(length))
+   if not isinstance(q,dict):return self.reply({"status":"error","error":"Requête invalide"},400)
    if self.path=='/api/admin/delivery-test':
     from planora_store import request
     from planora_delivery import deliver
@@ -199,7 +240,7 @@ class Handler(SimpleHTTPRequestHandler):
     from planora_checkout import checkout
     try:return self.reply(checkout(q))
     except Exception:return self.reply({'status':'error','error':'Paiement test indisponible. Vérifiez la recherche et réessayez.'})
-   result=search(q)
+   result=guarded_search(q)
    if self.path=='/api/admin/pdf':
     if not result.get('plans'):return self.send_error(422,'No plans available')
     from planora_pdf import generate_pdf
@@ -214,7 +255,10 @@ class Handler(SimpleHTTPRequestHandler):
     plans=result['plans'][:1]
     result={'status':'ready','plans':plans,'exact_shown':sum(p['exact'] for p in plans),'search_token':token}
    self.reply(result)
-  except Exception as e:self.reply({'status':'error','error':str(e)})
+  except (ValueError,KeyError,TypeError):self.reply({'status':'error','error':'Critères ou requête invalides'},400)
+  except Exception:
+   print('Planora request failed',flush=True)
+   self.reply({'status':'error','error':'Service momentanément indisponible'},500)
 def run():
  threading.Thread(target=load,daemon=True).start()
  ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
