@@ -67,10 +67,12 @@ def search(q):
    minimum={'bedroom':(9,2.5),'living':(18,3),'kitchen':(6,2),'bathroom':(3,1.5)}
    if any(g.area<minimum[k][0] or min(g.bounds[2]-g.bounds[0],g.bounds[3]-g.bounds[1])<minimum[k][1] for k,g in rooms):continue
    if len(rooms)!=sum(counts):continue
-   if counts==want:
+   if any(not g.is_valid for g in gs.values()):
+    skipped+=1
+    continue
+   if counts==want and exact_valid>=80:
     exact_valid+=1
-    if exact_valid>80:continue
-   else:alternative_valid+=1
+    continue
    sig=np.zeros((16,16),dtype=int)
    for i in range(16):
     for j in range(16):
@@ -78,6 +80,8 @@ def search(q):
      for k,g in rooms:
       if g.covers(pt):sig[i,j]=KEYS.index(k)+1;break
    candidates.append((score,id,counts,a,u,v,gs,sig))
+   if counts==want:exact_valid+=1
+   else:alternative_valid+=1
   except Exception as e:
    skipped+=1
    print('Skipped ResPlan candidate',id,repr(e),flush=True)
