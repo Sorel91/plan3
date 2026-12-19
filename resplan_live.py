@@ -185,7 +185,7 @@ class Handler(SimpleHTTPRequestHandler):
   super().end_headers()
  def do_GET(self):
   route=urlsplit(self.path).path
-  if self.private_site() and not self.admin_ok():return self.challenge()
+  if self.private_site() and route!='/api/status' and not self.admin_ok():return self.challenge()
   if route in ('/admin','/admin/'):
    if not self.admin_ok():return self.challenge()
    self.path='/resplan.html'
