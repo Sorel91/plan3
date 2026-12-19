@@ -50,39 +50,44 @@ def search(q):
   if u>w or v>h or a>cap:continue
   penalty=sum(abs(x-y)*z for x,y,z in zip(counts,want,[3,2,2,2]))
   pool.append((penalty+2.5*((1-u/w)+(1-v/h))+.5*(cap-a)/cap,id,counts,a,u,v,s,gs,turn))
- pool.sort(key=lambda t:(t[2]!=want,t[0])); candidates=[]; exact_valid=0; alternative_valid=0
+ pool.sort(key=lambda t:(t[2]!=want,t[0])); candidates=[]; exact_valid=0; alternative_valid=0; skipped=0
  for score,id,counts,a,u,v,s,gs,turn in pool:
   if counts!=want and exact_valid>=15:break
   if counts!=want and alternative_valid>=80:break
-  with sqlite3.connect(DB) as db:
-   raw=db.execute('select geom from plans where rowid=?',(gs,)).fetchone()[0]
-  gs={k:shapely.wkb.loads(bytes.fromhex(v)) for k,v in json.loads(raw).items()}
-  gs={k:scale(g,s,s,origin=(0,0)) for k,g in gs.items()}
-  if turn:gs={k:rotate(g,90,origin=(0,0)) for k,g in gs.items()}
-  x,y,_,_=unary_union(list(gs.values())).bounds
-  gs={k:translate(g,(w-u)/2-x,(h-v)/2-y) for k,g in gs.items()}
-  rooms=[(k,g) for k in KEYS for g in parts(gs.get(k))]
-  minimum={'bedroom':(9,2.5),'living':(18,3),'kitchen':(6,2),'bathroom':(3,1.5)}
-  if any(g.area<minimum[k][0] or min(g.bounds[2]-g.bounds[0],g.bounds[3]-g.bounds[1])<minimum[k][1] for k,g in rooms):continue
-  if len(rooms)!=sum(counts):continue
-  if counts==want:
-   exact_valid+=1
-   if exact_valid>80:continue
-  else:alternative_valid+=1
-  sig=np.zeros((16,16),dtype=int)
-  for i in range(16):
-   for j in range(16):
-    pt=Point((w-u)/2+(j+.5)*u/16,(h-v)/2+(i+.5)*v/16)
-    for k,g in rooms:
-     if g.covers(pt):sig[i,j]=KEYS.index(k)+1;break
-  candidates.append((score,id,counts,a,u,v,gs,sig))
-
+  try:
+   with sqlite3.connect(DB) as db:
+    raw=db.execute('select geom from plans where rowid=?',(gs,)).fetchone()[0]
+   gs={k:shapely.wkb.loads(bytes.fromhex(v)) for k,v in json.loads(raw).items()}
+   gs={k:scale(g,s,s,origin=(0,0)) for k,g in gs.items()}
+   if turn:gs={k:rotate(g,90,origin=(0,0)) for k,g in gs.items()}
+   bounds=[g.bounds for g in gs.values() if not g.is_empty]
+   x=min(b[0] for b in bounds);y=min(b[1] for b in bounds)
+   gs={k:translate(g,(w-u)/2-x,(h-v)/2-y) for k,g in gs.items()}
+   rooms=[(k,g) for k in KEYS for g in parts(gs.get(k))]
+   minimum={'bedroom':(9,2.5),'living':(18,3),'kitchen':(6,2),'bathroom':(3,1.5)}
+   if any(g.area<minimum[k][0] or min(g.bounds[2]-g.bounds[0],g.bounds[3]-g.bounds[1])<minimum[k][1] for k,g in rooms):continue
+   if len(rooms)!=sum(counts):continue
+   if counts==want:
+    exact_valid+=1
+    if exact_valid>80:continue
+   else:alternative_valid+=1
+   sig=np.zeros((16,16),dtype=int)
+   for i in range(16):
+    for j in range(16):
+     pt=Point((w-u)/2+(j+.5)*u/16,(h-v)/2+(i+.5)*v/16)
+     for k,g in rooms:
+      if g.covers(pt):sig[i,j]=KEYS.index(k)+1;break
+   candidates.append((score,id,counts,a,u,v,gs,sig))
+  except Exception as e:
+   skipped+=1
+   print('Skipped ResPlan candidate',id,repr(e),flush=True)
+   continue
  def dist(a,b):return min(float(np.mean(a!=v)) for v in (b,b[::-1],b[:,::-1],b[::-1,::-1]))
  selected=[]
  while candidates and len(selected)<15:
   best=min(range(len(candidates)),key=lambda i:(candidates[i][2]!=want,candidates[i][0]-.65*min((dist(candidates[i][-1],t[-1]) for t in selected),default=0)))
   selected.append(candidates.pop(best))
- return {'status':'ready','matches':len(pool),'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
+ return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
 class Handler(SimpleHTTPRequestHandler):
  def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT),**kw)
  def end_headers(self):
