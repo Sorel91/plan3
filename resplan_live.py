@@ -153,6 +153,16 @@ class Handler(SimpleHTTPRequestHandler):
  def reply(self,r):
   b=json.dumps(r).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_POST(self):
+  if self.path=='/api/stripe/webhook':
+   try:
+    length=int(self.headers.get('Content-Length','0'))
+    if not 0<length<=1048576:return self.send_error(400)
+    from planora_checkout import webhook
+    webhook(self.rfile.read(length),self.headers.get('Stripe-Signature',''))
+    return self.reply({'received':True})
+   except Exception:
+    print('Stripe webhook rejected or processing failed',flush=True)
+    return self.send_error(400)
   if self.path not in ('/api/search','/api/admin/search','/api/admin/pdf','/api/checkout'):return self.send_error(404)
   if self.path.startswith('/api/admin/') and not self.admin_ok():return self.challenge()
   try:
