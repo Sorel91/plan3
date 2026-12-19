@@ -194,7 +194,8 @@ class Handler(SimpleHTTPRequestHandler):
     try:return self.reply(deliver(rows[0]['id']))
     except Exception:return self.reply({'status':'error','error':'Envoi à vérifier dans les journaux et Resend'})
    if self.path=='/api/checkout':
-    if not self.admin_ok():return self.challenge()
+    if not os.environ.get('STRIPE_SECRET_KEY','').startswith('sk_test_'):return self.send_error(503)
+    if not self.admin_ok() and self.headers.get('Origin')!='https://www.planora.immo':return self.send_error(403)
     from planora_checkout import checkout
     try:return self.reply(checkout(q))
     except Exception:return self.reply({'status':'error','error':'Paiement test indisponible. Vérifiez la recherche et réessayez.'})
