@@ -49,3 +49,28 @@ def checkout(q):
     if session.get("livemode") or session.get("amount_total")!=499 or session.get("currency")!="eur" or session.get("status")!="open" or not session.get("url"):
         raise ValueError("Session indisponible")
     return {"status":"ready","url":session["url"]}
+
+def webhook(raw, signature):
+    import time
+    secret=os.environ.get("STRIPE_WEBHOOK_SECRET","")
+    if not secret.startswith("whsec_"): raise ValueError("Webhook not configured")
+    fields=[v.split("=",1) for v in signature.split(",") if "=" in v]
+    timestamp=int(next(v for k,v in fields if k=="t"))
+    if abs(time.time()-timestamp)>300: raise ValueError("Expired signature")
+    expected=hmac.new(secret.encode(),str(timestamp).encode()+b"."+raw,hashlib.sha256).hexdigest()
+    if not any(hmac.compare_digest(expected,v) for k,v in fields if k=="v1"): raise ValueError("Invalid signature")
+    event=json.loads(raw)
+    if event.get("livemode"): raise ValueError("Live event rejected")
+    if event.get("type") not in ("checkout.session.completed","checkout.session.async_payment_succeeded","checkout.session.expired","checkout.session.async_payment_failed"):
+        return
+    session_id=event["data"]["object"]["id"]
+    if not re.fullmatch(r"cs_test_[A-Za-z0-9_]+",session_id): raise ValueError("Invalid session")
+    session=stripe_call("checkout/sessions/"+session_id)
+    oid=str(uuid.UUID(session["metadata"]["order_id"]))
+    rows=request("planora_orders",query="?id=eq."+oid)
+    if not rows: raise ValueError("Order not found")
+    order=rows[0]
+    if session.get("livemode") or order["livemode"] or session.get("amount_total")!=order["amount"] or session.get("currency")!=order["currency"] or session.get("client_reference_id")!=oid or order.get("stripe_session_id") not in (None,session_id):
+        raise ValueError("Order mismatch")
+    state="paid" if session.get("payment_status")=="paid" else "expired" if session.get("status")=="expired" else "pending"
+    request("rpc/planora_record_payment","POST",{"p_event":event["id"],"p_order":oid,"p_session":session_id,"p_state":state})
