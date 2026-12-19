@@ -1,5 +1,6 @@
 import os, re, uuid, hmac, hashlib
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 import json
 from planora_store import request, digest
@@ -9,11 +10,20 @@ def stripe_call(path, params=None, idem=None):
     key=os.environ.get("STRIPE_SECRET_KEY","")
     if not key.startswith("sk_test_"):
         raise ValueError("Paiement test indisponible")
-    headers={"Authorization":"Bearer "+key}
+    headers={"Authorization":"Bearer "+key,"Content-Type":"application/x-www-form-urlencoded"}
     if idem: headers["Idempotency-Key"]=idem
     data=urlencode(params).encode() if params is not None else None
-    with urlopen(Request("https://api.stripe.com/v1/"+path,data=data,headers=headers),timeout=25) as r:
-        return json.load(r)
+    try:
+        with urlopen(Request("https://api.stripe.com/v1/"+path,data=data,headers=headers),timeout=25) as r:
+            return json.load(r)
+    except HTTPError as e:
+        try:
+            err=json.loads(e.read()).get("error",{})
+            code=re.sub(r"[^a-zA-Z0-9_]", "", str(err.get("code") or err.get("type") or "unknown"))[:80]
+        except Exception:
+            code="unknown"
+        print("Stripe API failure",e.code,code,flush=True)
+        raise ValueError("Stripe test: HTTP "+str(e.code)+" / "+code) from None
 
 def checkout(q):
     token=str(q.get("search_token",""))
