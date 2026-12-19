@@ -122,20 +122,44 @@ def search(q):
   best=min(range(len(candidates)),key=lambda i:(candidates[i][2]!=want,candidates[i][0]-.65*min((dist(candidates[i][-1],t[-1]) for t in selected),default=0)))
   selected.append(candidates.pop(best))
  return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),parking=[dict(x=.1+2.5*i,y=h-5,w=2.5,h=5) for i in range(cars)],building_x=round(min(g.bounds[0] for g in gs.values() if not g.is_empty),3),building_y=round(h-(setback+(usable_h-v)/2+v),3),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
+import base64, hmac
+from urllib.parse import urlsplit
 class Handler(SimpleHTTPRequestHandler):
+ def admin_ok(self):
+  secret=os.environ.get('ADMIN_PASSWORD','')
+  expected='Basic '+base64.b64encode(('admin:'+secret).encode()).decode()
+  return bool(secret) and hmac.compare_digest(self.headers.get('Authorization',''),expected)
+ def challenge(self):
+  self.send_response(401)
+  self.send_header('WWW-Authenticate','Basic realm="Atelier Plans Admin", charset="UTF-8"')
+  self.end_headers()
+  self.wfile.write(b'Administration: authentification requise')
+ def do_HEAD(self):
+  self.send_error(405)
+
  def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT),**kw)
  def end_headers(self):
   self.send_header('Cache-Control','no-store')
   super().end_headers()
  def do_GET(self):
-  if self.path.split('?')[0] in ('/','/index.html'):self.path='/resplan.html'
-  if self.path=='/api/status':return self.reply(STATE)
+  route=urlsplit(self.path).path
+  if route in ('/admin','/admin/'):
+   if not self.admin_ok():return self.challenge()
+   self.path='/resplan.html'
+  elif route in ('/','/index.html'):self.path='/public.html'
+  elif route=='/api/status':return self.reply({'status':STATE['status']})
+  else:return self.send_error(404)
   super().do_GET()
  def reply(self,r):
   b=json.dumps(r).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_POST(self):
   if self.path!='/api/search':return self.send_error(404)
-  try:self.reply(search(json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
+  try:
+   result=search(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+   if not self.admin_ok() and 'plans' in result:
+    plans=result['plans'][:1]
+    result={'status':'ready','plans':plans,'exact_shown':sum(p['exact'] for p in plans)}
+   self.reply(result)
   except Exception as e:self.reply({'status':'error','error':str(e)})
 def run():
  threading.Thread(target=load,daemon=True).start()
