@@ -45,12 +45,14 @@ def search(q):
  if not (0<w<=100 and 0<h<=100 and 0<=court<100):raise ValueError('Dimensions ou cour invalides')
  cap=w*h*(1-court/100);pool=[]
  target=min(cap,1.22*(14*want[0]+5*want[1]+30*want[2]+12*want[3]))
+ # Prefer native building dimensions close to requested parcel, retaining courtyard constraint.
+ def fit(u,v):return (1-u/w)+(1-v/h)
  for id,counts,a,u,v,s,gs in DATA:
   turn=v<=w and u<=h and (not(u<=w and v<=h) or (1-v/w)+(1-u/h)<(1-u/w)+(1-v/h))
   if turn:u,v=v,u
   if u>w or v>h or a>cap:continue
   penalty=sum(abs(x-y)*z for x,y,z in zip(counts,want,[3,2,2,2]))
-  pool.append((penalty+1.5*abs(u/v-w/h)/(u/v+w/h)+3*abs(math.log(a/target))+.5*((1-u/w)+(1-v/h)),id,counts,a,u,v,s,gs,turn))
+  pool.append((penalty+4*fit(u,v)+.25*abs(math.log(a/target)),id,counts,a,u,v,s,gs,turn))
  pool.sort(key=lambda t:(t[2]!=want,t[0])); candidates=[]; exact_valid=0; alternative_valid=0; skipped=0
  for score,id,counts,a,u,v,s,gs,turn in pool:
   if counts!=want and exact_valid>=15:break
@@ -69,7 +71,7 @@ def search(q):
    if any(g.area<minimum[k][0] or min(g.bounds[2]-g.bounds[0],g.bounds[3]-g.bounds[1])<minimum[k][1] for k,g in rooms):continue
    if len(rooms)!=sum(counts):continue
    comfort={'bedroom':14,'living':30,'kitchen':12,'bathroom':5}
-   score+=.7*sum(max(0,math.log(g.area/comfort[k]))**2 for k,g in rooms)
+   score+=.08*sum(max(0,math.log(g.area/comfort[k]))**2 for k,g in rooms)
    if any(not g.is_valid for g in gs.values()):
     skipped+=1
     continue
