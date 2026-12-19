@@ -91,3 +91,9 @@ def webhook(raw, signature):
         raise ValueError("Order mismatch")
     state="paid" if session.get("payment_status")=="paid" else "expired" if session.get("status")=="expired" else "pending"
     request("rpc/planora_record_payment","POST",{"p_event":event["id"],"p_order":oid,"p_session":session_id,"p_state":state})
+    if state=="paid":
+        # Complete delivery before acknowledging Stripe. A transient failure makes
+        # Stripe retry the webhook; Resend's order-scoped idempotency key prevents
+        # duplicate messages, and an already-sent order returns immediately.
+        from planora_delivery import deliver
+        deliver(oid)
