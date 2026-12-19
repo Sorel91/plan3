@@ -160,9 +160,12 @@ class Handler(SimpleHTTPRequestHandler):
 
  def admin_ok(self):
   secret=os.environ.get('ADMIN_PASSWORD','')
+  # Preserve sandbox access, but require a strong separately configured password in live mode.
+  if os.environ.get('STRIPE_SECRET_KEY','').startswith(('sk_live_','rk_live_')) and len(secret)<20:return False
   expected='Basic '+base64.b64encode(('admin:'+secret).encode()).decode()
   return bool(secret) and hmac.compare_digest(self.headers.get('Authorization',''),expected)
  def challenge(self):
+  if self.limited('admin-failure',8,80,900):return self.busy()
   self.send_response(401)
   self.send_header('WWW-Authenticate','Basic realm="Planora Admin", charset="UTF-8"')
   self.end_headers()
@@ -219,7 +222,10 @@ class Handler(SimpleHTTPRequestHandler):
     print('Stripe webhook rejected or processing failed',flush=True)
     return self.send_error(400)
   if self.path not in ('/api/search','/api/admin/search','/api/admin/pdf','/api/checkout','/api/admin/delivery-test'):return self.send_error(404)
-  if self.path.startswith('/api/admin/') and not self.admin_ok():return self.challenge()
+  if self.path.startswith('/api/admin/'):
+   if not self.admin_ok():return self.challenge()
+   if self.headers.get('Origin') not in ('https://www.planora.immo','https://planora.immo','https://atelier-plans.onrender.com'):
+    return self.reply({'status':'error','error':'Origine administrative non autorisée'},403)
   if self.path=='/api/search' and self.limited('search',15,120,60):return self.busy()
   if self.path=='/api/checkout' and self.limited('checkout',8,100,600):return self.busy()
   try:
