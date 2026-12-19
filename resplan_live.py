@@ -30,6 +30,15 @@ def load():
  except Exception as e:
   STATE.update(status='error',error=str(e))
   print('Catalog error:',repr(e),flush=True)
+def room_labels(gs):
+ out=[]
+ names={'bedroom':'Chambre','bathroom':'Salle d’eau','living':'Salon','kitchen':'Cuisine','balcony':'Balcon'}
+ for k,name in names.items():
+  rooms=[g for g in parts(gs.get(k)) if g.geom_type=='Polygon' and g.area>.05]
+  for i,g in enumerate(rooms):
+   x,y,X,Y=g.bounds;p=g.representative_point()
+   out.append(dict(name=name+(' '+str(i+1) if len(rooms)>1 else ''),x=p.x,y=p.y,w=round(X-x,2),h=round(Y-y,2),area=round(g.area,2)))
+ return out
 def search(q):
  if STATE['status']!='ready':return dict(STATE)
  w,h=float(q['w']),float(q['h']);court=float(q['court']);want=[int(q[k]) for k in ('beds','baths','living','kitchen')]
@@ -63,7 +72,7 @@ def search(q):
  while candidates and len(selected)<15:
   best=min(range(len(candidates)),key=lambda i:candidates[i][0]-.65*min((dist(candidates[i][-1],t[-1]) for t in selected),default=0))
   selected.append(candidates.pop(best))
- return {'status':'ready','matches':len(pool),'exact':sum(t[2]==want for t in pool),'plans':[dict(id=str(id),counts=counts,area=round(a,2),w=round(u,2),h=round(v,2),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
+ return {'status':'ready','matches':len(pool),'exact':sum(t[2]==want for t in pool),'plans':[dict(id=str(id),counts=counts,area=round(a,2),w=round(u,2),h=round(v,2),labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
 class Handler(SimpleHTTPRequestHandler):
  def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT),**kw)
  def end_headers(self):
