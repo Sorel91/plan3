@@ -153,8 +153,8 @@ class Handler(SimpleHTTPRequestHandler):
  def reply(self,r):
   b=json.dumps(r).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_POST(self):
-  if self.path not in ('/api/search','/api/admin/pdf'):return self.send_error(404)
-  if self.path=='/api/admin/pdf' and not self.admin_ok():return self.challenge()
+  if self.path not in ('/api/search','/api/admin/search','/api/admin/pdf'):return self.send_error(404)
+  if self.path.startswith('/api/admin/') and not self.admin_ok():return self.challenge()
   try:
    length=int(self.headers['Content-Length'])
    if length>16384 or length<1:return self.send_error(400)
@@ -165,9 +165,14 @@ class Handler(SimpleHTTPRequestHandler):
     from planora_pdf import generate_pdf
     b=generate_pdf(q,result['plans'])
     self.send_response(200);self.send_header('Content-Type','application/pdf');self.send_header('Content-Disposition','attachment; filename="Planora-dossier.pdf"');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b);return
-   if not self.admin_ok() and 'plans' in result:
+   if self.path=='/api/search' and 'plans' in result:
+    from planora_store import configured, save_search
+    token=None
+    if result['plans'] and configured():
+     try:token=save_search(q,result['plans'])
+     except Exception:print('Search snapshot storage unavailable',flush=True)
     plans=result['plans'][:1]
-    result={'status':'ready','plans':plans,'exact_shown':sum(p['exact'] for p in plans)}
+    result={'status':'ready','plans':plans,'exact_shown':sum(p['exact'] for p in plans),'search_token':token}
    self.reply(result)
   except Exception as e:self.reply({'status':'error','error':str(e)})
 def run():
