@@ -194,7 +194,7 @@ class Handler(SimpleHTTPRequestHandler):
    self.path='/checkout_test.html'
   elif route in ('/','/index.html'):self.path='/public.html'
   elif route=='/assets/plan-6.png':self.path=route
-  elif route=='/api/status':return self.reply({'status':STATE['status']})
+  elif route=='/api/status':return self.reply({'status':STATE['status'],'payments_live':os.environ.get('STRIPE_SECRET_KEY','').startswith(('sk_live_','rk_live_'))})
   else:return self.send_error(404)
   super().do_GET()
  def reply(self,r,status=200):
@@ -245,7 +245,7 @@ class Handler(SimpleHTTPRequestHandler):
     try:return self.reply(deliver(rows[0]['id']))
     except Exception:return self.reply({'status':'error','error':'Envoi à vérifier dans les journaux et Resend'})
    if self.path=='/api/checkout':
-    if not os.environ.get('STRIPE_SECRET_KEY','').startswith('sk_test_'):return self.send_error(503)
+    if not os.environ.get('STRIPE_SECRET_KEY','').startswith(('sk_test_','rk_test_','sk_live_','rk_live_')):return self.send_error(503)
     if not self.admin_ok() and self.headers.get('Origin') not in ('https://www.planora.immo','https://planora.immo'):return self.reply({'status':'error','error':'Origine de paiement non autorisée. Ouvrez www.planora.immo.'})
     from planora_checkout import checkout
     try:return self.reply(checkout(q))
