@@ -146,6 +146,9 @@ class Handler(SimpleHTTPRequestHandler):
   if route in ('/admin','/admin/'):
    if not self.admin_ok():return self.challenge()
    self.path='/resplan.html'
+  elif route=='/admin/checkout-test':
+   if not self.admin_ok():return self.challenge()
+   self.path='/checkout_test.html'
   elif route in ('/','/index.html'):self.path='/public.html'
   elif route=='/api/status':return self.reply({'status':STATE['status']})
   else:return self.send_error(404)
