@@ -153,12 +153,17 @@ class Handler(SimpleHTTPRequestHandler):
  def reply(self,r):
   b=json.dumps(r).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_POST(self):
-  if self.path not in ('/api/search','/api/admin/search','/api/admin/pdf'):return self.send_error(404)
+  if self.path not in ('/api/search','/api/admin/search','/api/admin/pdf','/api/checkout'):return self.send_error(404)
   if self.path.startswith('/api/admin/') and not self.admin_ok():return self.challenge()
   try:
    length=int(self.headers['Content-Length'])
    if length>16384 or length<1:return self.send_error(400)
    q=json.loads(self.rfile.read(length))
+   if self.path=='/api/checkout':
+    if not self.admin_ok():return self.challenge()
+    from planora_checkout import checkout
+    try:return self.reply(checkout(q))
+    except Exception:return self.reply({'status':'error','error':'Paiement test indisponible. Vérifiez la recherche et réessayez.'})
    result=search(q)
    if self.path=='/api/admin/pdf':
     if not result.get('plans'):return self.send_error(422,'No plans available')
