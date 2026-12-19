@@ -131,7 +131,7 @@ class Handler(SimpleHTTPRequestHandler):
   return bool(secret) and hmac.compare_digest(self.headers.get('Authorization',''),expected)
  def challenge(self):
   self.send_response(401)
-  self.send_header('WWW-Authenticate','Basic realm="Atelier Plans Admin", charset="UTF-8"')
+  self.send_header('WWW-Authenticate','Basic realm="Planora Admin", charset="UTF-8"')
   self.end_headers()
   self.wfile.write(b'Administration: authentification requise')
  def do_HEAD(self):
