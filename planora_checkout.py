@@ -1,0 +1,51 @@
+import os, re, uuid, hmac, hashlib
+from urllib.request import Request, urlopen
+from urllib.parse import urlencode
+import json
+from planora_store import request, digest
+
+BASE="https://atelier-plans.onrender.com"
+def stripe_call(path, params=None, idem=None):
+    key=os.environ.get("STRIPE_SECRET_KEY","")
+    if not key.startswith("sk_test_"):
+        raise ValueError("Paiement test indisponible")
+    headers={"Authorization":"Bearer "+key}
+    if idem: headers["Idempotency-Key"]=idem
+    data=urlencode(params).encode() if params is not None else None
+    with urlopen(Request("https://api.stripe.com/v1/"+path,data=data,headers=headers),timeout=25) as r:
+        return json.load(r)
+
+def checkout(q):
+    token=str(q.get("search_token",""))
+    email=str(q.get("email","")).strip()
+    req=str(uuid.UUID(str(q.get("request_key",""))))
+    if len(token)!=43 or not re.fullmatch(r"[A-Za-z0-9_-]+",token) or len(email)>254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email):
+        raise ValueError("Recherche ou adresse e-mail invalide")
+    rows=request("planora_searches",query="?token_hash=eq."+digest(token)+"&expires_at=gt.now()&select=id")
+    if not rows: raise ValueError("Recherche expirée, veuillez recommencer")
+    sid=rows[0]["id"]
+    key=os.environ.get("STRIPE_SECRET_KEY","")
+    if not key.startswith("sk_test_"): raise ValueError("Paiement test indisponible")
+    order_token=hmac.new(key.encode(),(token+":"+req).encode(),hashlib.sha256).hexdigest()
+    existing=request("planora_orders",query="?request_key=eq."+req)
+    if not existing:
+        oid=str(uuid.uuid4())
+        params={"mode":"payment","payment_method_types[0]":"card","line_items[0][price_data][currency]":"eur","line_items[0][price_data][unit_amount]":"499","line_items[0][price_data][product_data][name]":"Planora - Dossier maison PDF (TEST)","line_items[0][quantity]":"1","customer_email":email,"client_reference_id":oid,"metadata[order_id]":oid,"success_url":BASE+"/?payment=test-success","cancel_url":BASE+"/?payment=cancelled"}
+        try:
+            existing=request("planora_orders","POST",{"id":oid,"search_id":sid,"request_key":req,"token_hash":digest(order_token),"email":email,"stripe_parameters":params})
+        except Exception:
+            existing=request("planora_orders",query="?request_key=eq."+req)
+            if not existing: raise
+    order=existing[0]
+    if order["search_id"]!=sid or order["email"]!=email or not hmac.compare_digest(order["token_hash"],digest(order_token)):
+        raise ValueError("Commande invalide")
+    if order.get("stripe_session_id"):
+        session=stripe_call("checkout/sessions/"+order["stripe_session_id"])
+    else:
+        session=stripe_call("checkout/sessions",order["stripe_parameters"],"planora-"+order["id"])
+        if session.get("livemode") or session.get("amount_total")!=499 or session.get("currency")!="eur":
+            raise ValueError("Session Stripe invalide")
+        request("planora_orders","PATCH",{"stripe_session_id":session["id"]},query="?id=eq."+order["id"])
+    if session.get("livemode") or session.get("amount_total")!=499 or session.get("currency")!="eur" or session.get("status")!="open" or not session.get("url"):
+        raise ValueError("Session indisponible")
+    return {"status":"ready","url":session["url"]}
