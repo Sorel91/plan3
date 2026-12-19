@@ -58,7 +58,7 @@ def drawing(p,w,h):
   short=name.replace('Salle d’eau','SDE').replace('Chambre','Ch.').replace('Terrasse','Terr.')
   for lines in ([name,f"{r['w']:.2f} × {r['h']:.2f}",f"{r['area']:.2f} m²"],[name,f"{r['area']:.2f} m²"],[name],[short,f"{r['area']:.2f} m²"],[short],[str(idx)]):
    if placed:break
-   for f in (8,7,6,5):
+   for f in (7,6.5,6,5.5,5,4.5,4):
     if placed:break
     width=max(stringWidth(t,'Helvetica',f) for t in lines)
     height=len(lines)*f*1.2
@@ -73,8 +73,12 @@ def drawing(p,w,h):
  d.add(Rect(X(bx),Y(by),p['w']*s,p['h']*s,fillColor=None,strokeColor=colors.royalblue,strokeDashArray=[3,2]))
  d.add(String(X(bx+p['w']/2),Y(by+p['h'])+3,f"{p['w']} m",fontSize=8,fillColor=colors.royalblue,textAnchor='middle'))
  d.add(String(X(w)+6,Y(by+p['h']/2),f"{p['h']} m",fontSize=7,fillColor=colors.royalblue))
- d.add(String(X(w/2),Y(h)+15,f"Terrain : {w:g} × {h:g} m",fontSize=9,textAnchor='middle'))
- d.add(String(X(w/2),Y(0)-12,'RUE',fontSize=8,textAnchor='middle'))
+ d.add(String(X(w/2),Y(h)+24,f"Terrain : {w:g} × {h:g} m",fontSize=9,textAnchor='middle'))
+ if p.get('parking'):
+  d.add(String(X(w/2),Y(0)-12,'RUE — accès stationnement',fontSize=8,textAnchor='middle'))
+ else:
+  d.add(String(X(w/2),Y(0)-12,'RUE — orientation possible',fontSize=7,textAnchor='middle'))
+  d.add(String(X(w/2),Y(h)+6,'RUE — orientation possible',fontSize=7,textAnchor='middle'))
  pts=[v for poly in polygons(p['layers'].get('front_door',{})) for ring in poly for v in ring]
  if pts:
   a=(min(v[0] for v in pts)+max(v[0] for v in pts))/2;b=(min(v[1] for v in pts)+max(v[1] for v in pts))/2
@@ -98,7 +102,7 @@ def generate_pdf(q,plans):
  for i,p in enumerate(plans,1):
   story.extend([PageBreak(),P(f'Plan {i} — Maison de plain-pied','Heading2'),P(f"Surface intérieure : {p.get('interior')} m² · Surface bâtie : {p['area']} m² · Cour et jardin : {w*h-p['area']-12.5*len(p.get('parking',[])):.1f} m²"),P('Correspondance aux critères' if p['exact'] else 'Autre possibilité — critères ajustés'),drawing(p,w,h)])
   rows=[['Pièce','Dimensions (m)','Surface (m²)']]+[[str(i)+'. '+r['name'].replace('Balcon','Terrasse'),f"{r['w']:.2f} × {r['h']:.2f}",f"{r['area']:.2f}"] for i,r in enumerate(p.get('labels',[]),1)]
-  story.extend([table(rows,[200,150,140]),P(NOTE),P('Dimensions et surfaces estimées. SDE : salle d’eau. Les numéros éventuels renvoient au tableau des pièces. Validation professionnelle nécessaire avant construction.')])
+  story.extend([table(rows,[200,150,140]),P(NOTE),P('Dimensions et surfaces estimées. SDE : salle d’eau. Les numéros éventuels renvoient au tableau des pièces. Orientation et accès à confirmer sur le terrain réel. Validation professionnelle nécessaire avant construction.')])
  story.extend([Spacer(1,12),P('Crédits : plans adaptés à partir de ResPlan (github.com/m-agour/ResPlan), CC BY 4.0 (creativecommons.org/licenses/by/4.0/). Rotation et implantation adaptées.')])
  def footer(c,doc):
   c.setFillColor(GREEN);c.setFont('Helvetica-Bold',10);c.drawString(42,810,'PLANORA');c.setFont('Helvetica',8);c.drawString(42,25,'PLANORA · Proposition de préconception');c.drawRightString(553,25,str(doc.page))
