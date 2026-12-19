@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 import json
 from planora_store import request, digest
 
-BASE="https://atelier-plans.onrender.com"
+BASE="https://www.planora.immo"
 def stripe_call(path, params=None, idem=None):
     key=os.environ.get("STRIPE_SECRET_KEY","")
     if not key.startswith("sk_test_"):
