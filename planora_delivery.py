@@ -13,7 +13,8 @@ def deliver(order_id):
     rows=request("planora_orders",query="?id=eq."+oid)
     if not rows: raise ValueError("Commande inconnue")
     order=rows[0]
-    if order["payment_status"]!="paid" or order["livemode"]: raise ValueError("Commande test payée requise")
+    live=os.environ.get("STRIPE_SECRET_KEY","").startswith(("sk_live_","rk_live_"))
+    if order["payment_status"]!="paid" or bool(order["livemode"])!=live: raise ValueError("Commande payée du même environnement requise")
     if order["delivery_status"]=="sent": return {"status":"sent"}
     if order["delivery_status"]=="sending": raise ValueError("Envoi en cours ou à vérifier")
     snapshots=request("planora_searches",query="?id=eq."+order["search_id"]+"&select=criteria,plans")
@@ -21,15 +22,19 @@ def deliver(order_id):
     snapshot=snapshots[0]
     pdf=generate_pdf(snapshot["criteria"],snapshot["plans"])
     if len(pdf)>20*1024*1024: raise ValueError("PDF trop volumineux")
+    params=order.get("stripe_parameters") or {}
+    if live and params.get("metadata[terms_version]")!="2026-12-19-live-v1": raise ValueError("Version CGV inconnue")
     claimed=request("planora_orders","PATCH",{"delivery_status":"sending"},query="?id=eq."+oid+"&payment_status=eq.paid&delivery_status=in.(pending,failed)")
     if not claimed: raise ValueError("Envoi déjà pris en charge")
     params=order.get("stripe_parameters") or {}
     version=params.get("metadata[terms_version]")
     accepted=params.get("metadata[terms_accepted_at]")
     terms_text="PLANORA — Conditions contractuelles de test\nVersion 2026-12-19-test-v1\n\nConditions générales de vente\n\nVersion du 19 décembre 2026 — offre en mode test, aucun paiement réel.\n\n1. Offre et prix\n\nDelectio propose un dossier numérique PDF contenant jusqu’à 15 propositions de plans de maison selon les critères renseignés et les résultats disponibles. Le prix prévu est de 4,99 € TTC, paiement unique, sans abonnement ni compte. Le nombre de propositions peut être inférieur à 15.\n\n2. Nature du dossier\n\nLes plans sont des propositions préliminaires d’aménagement. Ils ne constituent ni des plans techniques, ni des plans d’exécution, ni des documents de permis de construire. Les dimensions, surfaces et implantations sont estimatives. Un professionnel qualifié doit vérifier et adapter les propositions avant toute construction.\n\n3. Commande et livraison\n\nLe client vérifie ses critères et son adresse électronique avant de confirmer sa commande. Le paiement est traité par Stripe. Après confirmation du paiement, le dossier PDF correspondant à la recherche est envoyé automatiquement par e-mail. Un lecteur PDF et une connexion internet sont nécessaires. En cas de non-réception, contacter contact@planora.immo.\n\n4. Rétractation\n\nLe consommateur bénéficie en principe d’un délai de 14 jours à compter de la conclusion du contrat. Pour les modalités et le formulaire type, voir Droit de rétractation. Aucune renonciation automatique n’est présumée.\n\n5. Garanties et réclamations\n\nLes garanties légales applicables, notamment la garantie de conformité des contenus numériques prévue aux articles L. 224-25-12 et suivants du Code de la consommation, demeurent intégralement applicables. En cas de défaut, le consommateur peut demander la mise en conformité et, dans les conditions légales, une réduction du prix ou la résolution du contrat. Les réclamations peuvent être adressées à contact@planora.immo. Le consommateur conserve ses droits à la médiation de la consommation et aux recours judiciaires. Le droit français s’applique sans priver le consommateur des protections impératives applicables.\n\nDroit de rétractation\n\nLe consommateur dispose en principe de 14 jours après la conclusion du contrat pour notifier sa rétractation. Le remboursement intervient selon les conditions légales, en principe dans les 14 jours suivant la notification.\n\nFormulaire type\n\nÀ adresser à Delectio, 4 rue Molière, 91300 Massy, ou à contact@planora.immo :\n\nJe vous notifie ma rétractation du contrat portant sur le dossier PDF Planora.\nDate de commande : …\nRéférence ou adresse e-mail de commande : …\nNom et adresse du consommateur : …\nDate : …\nSignature (uniquement sur papier) : …\n\nContacter Delectio pour une rétractation\n\nÉditeur : Delectio, SASU, 4 rue Molière, 91300 Massy. Contact : contact@planora.immo.\n"
-    body=("Bonjour,\n\nVotre commande de test Planora est confirmée. Aucun débit réel.\n\n"
+    if live:
+        terms_text=terms_text.replace("Conditions contractuelles de test","Conditions contractuelles").replace("2026-12-19-test-v1","2026-12-19-live-v1").replace("offre en mode test, aucun paiement réel.","offre commerciale.").replace("Le prix prévu est","Le prix est")
+    body=("Bonjour,\n\nVotre commande "+("Planora est confirmée." if live else "de test Planora est confirmée. Aucun débit réel.")+"\n\n"
           +"Référence : "+oid+"\n"
-          +"Montant simulé : 4,99 EUR\n"
+          +("Montant payé : " if live else "Montant simulé : ")+"4,99 EUR\n"
           +"Nombre de propositions : "+str(len(snapshot["plans"]))+"\n"
           +"Paiement confirmé le (UTC) : "+str(order.get("paid_at") or "non renseigné")+"\n"
           +"Version des CGV : "+str(version or "commande de test antérieure")+"\n"
@@ -37,9 +42,9 @@ def deliver(order_id):
           +"Votre dossier PDF est joint. Les plans sont indicatifs et doivent être validés par un professionnel avant construction.\n"
           +"Pour toute question ou rétractation : contact@planora.immo.\n\nDelectio — Planora")
     attachments=[{"filename":"Planora-dossier.pdf","content":base64.b64encode(pdf).decode("ascii")}]
-    if version=="2026-12-19-test-v1":
+    if version==("2026-12-19-live-v1" if live else "2026-12-19-test-v1"):
         attachments.append({"filename":"Planora-CGV-2026-12-19.txt","content":base64.b64encode(terms_text.encode("utf-8")).decode("ascii")})
-    payload={"from":sender,"to":[order["email"]],"subject":"Planora — Confirmation de commande et dossier maison (TEST)","text":body,"attachments":attachments}
+    payload={"from":sender,"to":[order["email"]],"subject":"Planora — Confirmation de commande et dossier maison"+("" if live else " (TEST)"),"text":body,"attachments":attachments}
     try:
         req=Request("https://api.resend.com/emails",data=json.dumps(payload).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"application/json","User-Agent":"Planora/1.0 (+https://planora.immo)","Idempotency-Key":"planora-delivery-"+oid},method="POST")
         with urlopen(req,timeout=30) as response: result=json.load(response)
