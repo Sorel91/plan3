@@ -85,6 +85,7 @@ def search(q):
     for component in parts(free):
      if component.is_empty:continue
      if component.bounds[1]>.451:continue
+     if component.bounds[3]<h-.451:continue
      if component.distance(trial['front_door'])<=.55:
       placed=trial;break
     if placed is not None:break
