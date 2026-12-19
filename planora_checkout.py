@@ -3,6 +3,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 import json
+from datetime import datetime, timezone
 from planora_store import request, digest
 
 BASE="https://www.planora.immo"
@@ -29,6 +30,8 @@ def stripe_call(path, params=None, idem=None):
         raise ValueError("Stripe test: HTTP "+str(e.code)+" / "+code) from None
 
 def checkout(q):
+    if q.get("terms_accepted") is not True or q.get("terms_version")!="2026-12-19-test-v1":
+        raise ValueError("Veuillez accepter les CGV en vigueur.")
     token=str(q.get("search_token",""))
     email=str(q.get("email","")).strip()
     req=str(uuid.UUID(str(q.get("request_key",""))))
@@ -43,13 +46,15 @@ def checkout(q):
     existing=request("planora_orders",query="?request_key=eq."+req)
     if not existing:
         oid=str(uuid.uuid4())
-        params={"mode":"payment","allowed_payment_method_types[0]":"card","line_items[0][price_data][currency]":"eur","line_items[0][price_data][unit_amount]":"499","line_items[0][price_data][product_data][name]":"Planora - Dossier maison PDF (TEST)","line_items[0][quantity]":"1","customer_email":email,"client_reference_id":oid,"metadata[order_id]":oid,"success_url":BASE+"/?payment=test-success","cancel_url":BASE+"/?payment=cancelled"}
+        params={"mode":"payment","allowed_payment_method_types[0]":"card","line_items[0][price_data][currency]":"eur","line_items[0][price_data][unit_amount]":"499","line_items[0][price_data][product_data][name]":"Planora - Dossier maison PDF (TEST)","line_items[0][quantity]":"1","customer_email":email,"client_reference_id":oid,"metadata[order_id]":oid,"metadata[terms_version]":"2026-12-19-test-v1","metadata[terms_accepted_at]":datetime.now(timezone.utc).isoformat(),"success_url":BASE+"/?payment=test-success","cancel_url":BASE+"/?payment=cancelled"}
         try:
             existing=request("planora_orders","POST",{"id":oid,"search_id":sid,"request_key":req,"token_hash":digest(order_token),"email":email,"stripe_parameters":params})
         except Exception:
             existing=request("planora_orders",query="?request_key=eq."+req)
             if not existing: raise
     order=existing[0]
+    if order.get("stripe_parameters",{}).get("metadata[terms_version]")!="2026-12-19-test-v1":
+        raise ValueError("Veuillez relancer la recherche pour accepter les CGV en vigueur.")
     if order["search_id"]!=sid or order["email"]!=email or not hmac.compare_digest(order["token_hash"],digest(order_token)):
         raise ValueError("Commande invalide")
     if order.get("stripe_session_id"):
