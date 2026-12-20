@@ -194,6 +194,8 @@ class Handler(SimpleHTTPRequestHandler):
    self.path='/checkout_test.html'
   elif route in ('/','/index.html'):self.path='/public.html'
   elif route=='/assets/plan-6.png':self.path=route
+  elif route=='/api/stripe/webhook':
+   self.send_response(302);self.send_header('Location','/');self.end_headers();return
   elif route=='/api/status':return self.reply({'status':STATE['status'],'payments_live':os.environ.get('STRIPE_SECRET_KEY','').startswith(('sk_live_','rk_live_'))})
   else:return self.send_error(404)
   super().do_GET()
