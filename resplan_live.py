@@ -201,6 +201,14 @@ class Handler(SimpleHTTPRequestHandler):
   b=json.dumps(r).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_POST(self):
   if self.private_site() and self.path!='/api/stripe/webhook' and not self.admin_ok():return self.challenge()
+  if self.path=='/api/receipt':
+   if self.limited('receipt',30,300,60):return self.busy()
+   try:
+    length=int(self.headers.get('Content-Length','0'))
+    if not 0<length<=1024:return self.reply({'status':'error'},400)
+    from planora_checkout import receipt
+    return self.reply(receipt(json.loads(self.rfile.read(length))))
+   except Exception:return self.reply({'status':'error'},400)
   if self.path=='/api/contact':
    if self.limited('contact',5,60,600):return self.busy()
    try:
