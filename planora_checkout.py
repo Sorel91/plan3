@@ -32,6 +32,7 @@ def stripe_call(path, params=None, idem=None):
 def checkout(q):
     key=os.environ.get("STRIPE_SECRET_KEY","")
     live=key.startswith(("sk_live_","rk_live_"))
+    base=BASE if live else "https://test.planora.immo"
     terms_version="2026-12-19-live-v1" if live else "2026-12-19-test-v1"
     if q.get("terms_accepted") is not True or q.get("terms_version")!=terms_version:
         raise ValueError("Veuillez accepter les CGV en vigueur.")
@@ -48,7 +49,7 @@ def checkout(q):
     existing=request("planora_orders",query="?request_key=eq."+req)
     if not existing:
         oid=str(uuid.uuid4())
-        params={"mode":"payment","allowed_payment_method_types[0]":"card","line_items[0][price_data][currency]":"eur","line_items[0][price_data][unit_amount]":"499","line_items[0][price_data][product_data][name]":"Planora - Dossier maison PDF"+(" (TEST)" if not live else ""),"line_items[0][quantity]":"1","customer_email":email,"client_reference_id":oid,"metadata[order_id]":oid,"metadata[terms_version]":terms_version,"metadata[terms_accepted_at]":datetime.now(timezone.utc).isoformat(),"success_url":BASE+"/?payment="+("success" if live else "test-success"),"cancel_url":BASE+"/?payment=cancelled"}
+        params={"mode":"payment","allowed_payment_method_types[0]":"card","line_items[0][price_data][currency]":"eur","line_items[0][price_data][unit_amount]":"499","line_items[0][price_data][product_data][name]":"Planora - Dossier maison PDF"+(" (TEST)" if not live else ""),"line_items[0][quantity]":"1","customer_email":email,"client_reference_id":oid,"metadata[order_id]":oid,"metadata[terms_version]":terms_version,"metadata[terms_accepted_at]":datetime.now(timezone.utc).isoformat(),"success_url":base+"/?payment="+("success" if live else "test-success"),"cancel_url":base+"/?payment=cancelled"}
         try:
             existing=request("planora_orders","POST",{"id":oid,"search_id":sid,"request_key":req,"token_hash":digest(order_token),"email":email,"livemode":live,"stripe_parameters":params})
         except Exception:
