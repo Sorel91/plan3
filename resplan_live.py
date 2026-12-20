@@ -230,8 +230,11 @@ class Handler(SimpleHTTPRequestHandler):
     from planora_checkout import webhook
     webhook(self.rfile.read(length),self.headers.get('Stripe-Signature',''))
     return self.reply({'received':True})
-   except Exception:
-    print('Stripe webhook rejected or processing failed',flush=True)
+   except Exception as exc:
+    detail=str(exc)
+    for marker in ('sk_','rk_','pk_','whsec_','cs_','pi_','acct_','req_'):
+     detail=detail.replace(marker,marker+'[redacted]-')
+    print('Stripe webhook failed',type(exc).__name__,detail[:300],flush=True)
     return self.send_error(400)
   if self.path not in ('/api/search','/api/admin/search','/api/admin/pdf','/api/checkout','/api/admin/delivery-test'):return self.send_error(404)
   if self.path.startswith('/api/admin/'):
