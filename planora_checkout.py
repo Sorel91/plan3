@@ -72,7 +72,7 @@ def checkout(q):
         request("planora_orders","PATCH",{"stripe_session_id":session["id"]},query="?id=eq."+order["id"])
     if bool(session.get("livemode"))!=live or session.get("amount_total")!=499 or session.get("currency")!="eur" or session.get("status")!="open" or not session.get("url"):
         raise ValueError("Session indisponible")
-    return {"status":"ready","url":session["url"]}
+    return {"status":"ready","url":session["url"],"receipt_token":order_token}
 
 def webhook(raw, signature):
     import time
@@ -105,3 +105,12 @@ def webhook(raw, signature):
         # duplicate messages, and an already-sent order returns immediately.
         from planora_delivery import deliver
         deliver(oid)
+
+def receipt(q):
+    token=str(q.get("receipt_token",""))
+    if not re.fullmatch(r"[a-f0-9]{64}",token): raise ValueError("Invalid receipt")
+    live=os.environ.get("STRIPE_SECRET_KEY","").startswith(("sk_live_","rk_live_"))
+    rows=request("planora_orders",query="?token_hash=eq."+digest(token)+"&livemode=eq."+str(live).lower()+"&select=id,payment_status,delivery_status,amount,currency,stripe_session_id")
+    if not rows: raise ValueError("Unknown receipt")
+    order=rows[0]
+    return {"status":order["payment_status"],"delivery":order["delivery_status"],"transaction_id":order["id"],"value":order["amount"]/100,"currency":order["currency"].upper(),"live":live}
