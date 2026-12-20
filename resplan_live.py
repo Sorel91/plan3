@@ -193,7 +193,9 @@ class Handler(SimpleHTTPRequestHandler):
    if not self.admin_ok():return self.challenge()
    self.path='/checkout_test.html'
   elif route in ('/','/index.html'):self.path='/public.html'
-  elif route in ('/plan-maison-3-chambres-afrique','/plan-maison-3-chambres-afrique/'):self.path='/guide-afrique.html'
+  elif route in ('/plan-maison-3-chambres-afrique','/plan-maison-3-chambres-afrique/'):
+   if not self.private_site():return self.send_error(404)
+   self.path='/guide-afrique.html'
   elif route=='/assets/plan-6.png':self.path=route
   elif route=='/api/stripe/webhook':
    self.send_response(302);self.send_header('Location','/');self.end_headers();return
