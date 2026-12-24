@@ -63,7 +63,13 @@ def search(q):
   penalty=sum(abs(x-y)*z for x,y,z in zip(counts,want,[3,2,2,2]))
   pool.append((penalty+4*fit(u,v)+.25*abs(math.log(a/target)),id,counts,a,u,v,s,gs,turn))
  pool.sort(key=lambda t:(t[2]!=want,t[0])); candidates=[]; exact_valid=0; alternative_valid=0; skipped=0
+ # Keep the private preview responsive: complex multi-placement geometry must not
+ # monopolize a worker until the browser disconnects. Production is unchanged.
+ deadline=time.monotonic()+9 if test_parking else None
+ examined=0
  for score,id,counts,a,u,v,s,gs,turn in pool:
+  if test_parking and (examined>=180 or (examined>=12 and time.monotonic()>deadline) or exact_valid>=18):break
+  examined+=1
   if counts!=want and exact_valid>=15:break
   if counts!=want and alternative_valid>=80:break
   try:
