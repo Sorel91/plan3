@@ -65,10 +65,10 @@ def search(q):
  pool.sort(key=lambda t:(t[2]!=want,t[0])); candidates=[]; exact_valid=0; alternative_valid=0; skipped=0
  # Keep the private preview responsive: complex multi-placement geometry must not
  # monopolize a worker until the browser disconnects. Production is unchanged.
- deadline=time.monotonic()+9 if test_parking else None
+ deadline=time.monotonic()+11 if test_parking else None
  examined=0
  for score,id,counts,a,u,v,s,gs,turn in pool:
-  if test_parking and (examined>=180 or (examined>=12 and time.monotonic()>deadline) or exact_valid>=18):break
+  if test_parking and (examined>=420 or (examined>=24 and time.monotonic()>deadline) or exact_valid>=12):break
   examined+=1
   if counts!=want and exact_valid>=15:break
   if counts!=want and alternative_valid>=80:break
@@ -104,12 +104,12 @@ def search(q):
       if any(g.intersects(slot) for g in trial.values() for slot in parking):continue
       entry_dist=door.distance(unary_union(parking)) if parking else 0
       # An entrance at the far end of the plot is not suitable for a car-access plan.
-      if test_parking and cars and (entry_dist>8.5 or door_pt.y>13.5):continue
+      if test_parking and cars and entry_dist>9:continue
       occupied=unary_union(list(trial.values())+parking)
       free=box(0,0,w,h).difference(occupied).buffer(-.45)
       reachable=False
       for component in parts(free):
-       if component.is_empty or component.bounds[1]>.451 or component.bounds[3]<h-.451:continue
+       if component.is_empty or component.bounds[1]>.451 or (not test_parking and component.bounds[3]<h-.451):continue
        if component.distance(door)<=.55:reachable=True;break
       if not reachable:continue
       cost=entry_dist+.18*door_pt.y if test_parking and cars else 0
@@ -151,6 +151,7 @@ def search(q):
  while candidates and len(selected)<15:
   best=min(range(len(candidates)),key=lambda i:(candidates[i][2]!=want,candidates[i][0]-.65*min((dist(candidates[i][7],t[7]) for t in selected),default=0)))
   selected.append(candidates.pop(best))
+ if test_parking:print('Parking search',dict(parcel=(w,h),cars=cars,examined=examined,valid=len(candidates)+len(selected),selected=len(selected),pool=len(pool)),flush=True)
  return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),parking=[dict(x=round(px+2.5*i,3),y=h-5,w=2.5,h=5) for i in range(cars)],entry_parking_distance=round(door_dist,2) if cars else None,building_x=round(min(g.bounds[0] for g in gs.values() if not g.is_empty),3),building_y=round(h-max(g.bounds[3] for g in gs.values() if not g.is_empty),3),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_,px,door_dist in selected]}
 import base64, hmac
 from urllib.parse import urlsplit
