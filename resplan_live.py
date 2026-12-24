@@ -44,7 +44,7 @@ def search(q):
  w,h=float(q['w']),float(q['h']);court=float(q['court']);want=[int(q[k]) for k in ('beds','baths','living','kitchen')]
  if not (0<w<=100 and 0<h<=100 and 0<=court<100):raise ValueError('Dimensions ou cour invalides')
  cars=int(q.get('cars',0))
- test_parking=os.environ.get('PLANORA_PRIVATE_SITE','').lower() in ('1','true','yes')
+ test_parking=os.environ.get('PLANORA_PARKING_V2', '1' if os.environ.get('PLANORA_PRIVATE_SITE','').lower() in ('1','true','yes') else '0').lower() in ('1','true','yes')
  if cars not in (0,1,2):raise ValueError('Stationnement invalide')
  if any(n<0 or n>50 for n in want) or not any(want):raise ValueError('Nombre de pièces invalide')
  # Direct street access, conservative full-width front setback, 0.9m pedestrian passage.
@@ -68,7 +68,7 @@ def search(q):
  deadline=time.monotonic()+11 if test_parking else None
  examined=0
  for score,id,counts,a,u,v,s,gs,turn in pool:
-  if test_parking and (examined>=420 or (examined>=24 and time.monotonic()>deadline) or exact_valid>=12):break
+  if test_parking and (examined>=420 or (examined>=24 and time.monotonic()>deadline) or exact_valid>=24):break
   examined+=1
   if counts!=want and exact_valid>=15:break
   if counts!=want and alternative_valid>=80:break
@@ -190,6 +190,9 @@ class Handler(SimpleHTTPRequestHandler):
 
  def private_site(self):
   return os.environ.get('PLANORA_PRIVATE_SITE','').lower() in ('1','true','yes')
+ def test_all_enabled(self):
+  # This is deliberately unavailable in production even if a flag is misconfigured.
+  return self.private_site() and not os.environ.get('STRIPE_SECRET_KEY','').startswith(('sk_live_','rk_live_')) and os.environ.get('PLANORA_TEST_ALL_PLANS','1').lower() in ('1','true','yes')
  def admin_ok(self):
   secret=os.environ.get('ADMIN_PASSWORD','')
   # Preserve sandbox access, but require a strong separately configured password in live mode.
@@ -229,7 +232,7 @@ class Handler(SimpleHTTPRequestHandler):
   elif route=='/assets/plan-6.png':self.path=route
   elif route=='/api/stripe/webhook':
    self.send_response(302);self.send_header('Location','/');self.end_headers();return
-  elif route=='/api/status':return self.reply({'status':STATE['status'],'payments_live':os.environ.get('STRIPE_SECRET_KEY','').startswith(('sk_live_','rk_live_'))})
+  elif route=='/api/status':return self.reply({'status':STATE['status'],'payments_live':os.environ.get('STRIPE_SECRET_KEY','').startswith(('sk_live_','rk_live_')),'test_all_plans_enabled':self.test_all_enabled() and self.admin_ok()})
   else:return self.send_error(404)
   super().do_GET()
  def reply(self,r,status=200):
@@ -271,7 +274,13 @@ class Handler(SimpleHTTPRequestHandler):
      detail=detail.replace(marker,marker+'[redacted]-')
     print('Stripe webhook failed',type(exc).__name__,detail[:300],flush=True)
     return self.send_error(400)
-  if self.path not in ('/api/search','/api/admin/search','/api/admin/pdf','/api/checkout','/api/admin/delivery-test'):return self.send_error(404)
+  if self.path=='/api/test/all-plans':
+   if not self.test_all_enabled():return self.send_error(404)
+   if not self.admin_ok():return self.challenge()
+   if self.headers.get('Origin') not in ('https://test.planora.immo','https://planora-test.onrender.com'):
+    return self.reply({'status':'error','error':'Origine de test non autorisée'},403)
+   if self.limited('test-all-plans',8,40,600):return self.busy()
+  if self.path not in ('/api/search','/api/test/all-plans','/api/admin/search','/api/admin/pdf','/api/checkout','/api/admin/delivery-test'):return self.send_error(404)
   if self.path.startswith('/api/admin/'):
    if not self.admin_ok():return self.challenge()
    if self.headers.get('Origin') not in ('https://www.planora.immo','https://planora.immo','https://test.planora.immo','https://atelier-plans.onrender.com','https://planora-test.onrender.com'):
@@ -297,6 +306,11 @@ class Handler(SimpleHTTPRequestHandler):
     try:return self.reply(checkout(q))
     except Exception:return self.reply({'status':'error','error':'Paiement test indisponible. Vérifiez la recherche et réessayez.'})
    result=guarded_search(q)
+   if self.path=='/api/test/all-plans':
+    # No payment/session creation, no storage, no delivery: authenticated preview only.
+    if 'plans' in result:
+     return self.reply({'status':'ready','plans':result['plans'][:15],'available':len(result['plans'][:15]),'max_plans':15})
+    return self.reply(result)
    if self.path=='/api/admin/pdf':
     if not result.get('plans'):return self.send_error(422,'No plans available')
     from planora_pdf import generate_pdf
