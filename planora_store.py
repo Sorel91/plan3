@@ -17,7 +17,10 @@ def request(table, method="GET", data=None, query=""):
     with urlopen(req,timeout=20) as response:
         return json.load(response)
 
-def save_search(criteria, plans):
+def save_search(criteria, plans, *, email=None):
     token=secrets.token_urlsafe(32)
-    request("planora_searches","POST",{"token_hash":digest(token),"criteria":criteria,"plans":plans})
+    data={"token_hash":digest(token),"criteria":criteria,"plans":plans}
+    if email is not None:
+        data["email"]=email
+    request("planora_searches","POST",data)
     return token
