@@ -108,12 +108,12 @@ def search(q):
       if not reachable:continue
       cost=entry_dist+.18*door_pt.y if test_parking and cars else 0
       if best_placement is None or cost<best_placement[0]:
-       best_placement=(cost,trial,parking,px,entry_dist,oy)
+       best_placement=(cost,trial,parking,px,entry_dist,oy,ox)
       if not test_parking or not cars:break
      if best_placement is not None and (not test_parking or not cars):break
     if best_placement is not None and (not test_parking or not cars):break
    if best_placement is None:continue
-   _,gs,chosen_parking,chosen_px,entry_distance,chosen_y=best_placement
+   _,gs,chosen_parking,chosen_px,entry_distance,chosen_y,chosen_x=best_placement
    if test_parking and cars:score+=.12*entry_distance+.04*chosen_y
    rooms=[(k,g) for k in KEYS for g in parts(gs.get(k))]
    minimum={'bedroom':(9,2.5),'living':(18,3),'kitchen':(6,2),'bathroom':(3,1.5)}
@@ -130,7 +130,7 @@ def search(q):
    sig=np.zeros((16,16),dtype=int)
    for i in range(16):
     for j in range(16):
-     pt=Point(ox+(j+.5)*u/16,oy+(i+.5)*v/16)
+     pt=Point(chosen_x+(j+.5)*u/16,chosen_y+(i+.5)*v/16)
      for k,g in rooms:
       if g.covers(pt):sig[i,j]=KEYS.index(k)+1;break
    candidates.append((score,id,counts,a,u,v,gs,sig,chosen_px,entry_distance))
