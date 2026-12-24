@@ -1,4 +1,4 @@
-import os, math, json, zipfile, pickle, hashlib, urllib.request, threading
+import re, os, math, json, zipfile, pickle, hashlib, urllib.request, threading
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 import numpy as np
@@ -305,6 +305,13 @@ class Handler(SimpleHTTPRequestHandler):
     from planora_checkout import checkout
     try:return self.reply(checkout(q))
     except Exception:return self.reply({'status':'error','error':'Paiement test indisponible. Vérifiez la recherche et réessayez.'})
+   email=None
+   if self.path=='/api/search':
+    email=q.pop('email',None)
+    if not isinstance(email,str):return self.reply({'status':'error','error':'Renseignez une adresse e-mail valide.'},400)
+    email=email.strip()
+    if len(email)>254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email):
+     return self.reply({'status':'error','error':'Renseignez une adresse e-mail valide.'},400)
    result=guarded_search(q)
    if self.path=='/api/test/all-plans':
     # No payment/session creation, no storage, no delivery: authenticated preview only.
@@ -317,11 +324,12 @@ class Handler(SimpleHTTPRequestHandler):
     b=generate_pdf(q,result['plans'])
     self.send_response(200);self.send_header('Content-Type','application/pdf');self.send_header('Content-Disposition','attachment; filename="Planora-dossier.pdf"');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b);return
    if self.path=='/api/search' and 'plans' in result:
-    from planora_store import configured, save_search
-    token=None
-    if result['plans'] and configured():
-     try:token=save_search(q,result['plans'])
-     except Exception:print('Search snapshot storage unavailable',flush=True)
+    from planora_store import save_search
+    try:token=save_search(q,result['plans'],email=email)
+    except Exception:
+     print('Search snapshot storage unavailable',flush=True)
+     return self.reply({'status':'error','error':'L’aperçu est momentanément indisponible. Réessayez.'},503)
+    if not result['plans']:token=None
     plans=result['plans'][:1]
     result={'status':'ready','plans':plans,'exact_shown':sum(p['exact'] for p in plans),'search_token':token}
    self.reply(result)
