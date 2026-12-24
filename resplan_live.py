@@ -44,6 +44,7 @@ def search(q):
  w,h=float(q['w']),float(q['h']);court=float(q['court']);want=[int(q[k]) for k in ('beds','baths','living','kitchen')]
  if not (0<w<=100 and 0<h<=100 and 0<=court<100):raise ValueError('Dimensions ou cour invalides')
  cars=int(q.get('cars',0))
+ test_parking=os.environ.get('PLANORA_PRIVATE_SITE','').lower() in ('1','true','yes')
  if cars not in (0,1,2):raise ValueError('Stationnement invalide')
  if any(n<0 or n>50 for n in want) or not any(want):raise ValueError('Nombre de pièces invalide')
  # Direct street access, conservative full-width front setback, 0.9m pedestrian passage.
@@ -73,25 +74,47 @@ def search(q):
    if turn:gs={k:rotate(g,90,origin=(0,0)) for k,g in gs.items()}
    bounds=[g.bounds for g in gs.values() if not g.is_empty]
    x=min(b[0] for b in bounds);y=min(b[1] for b in bounds)
-   oy=setback+(usable_h-v)/2
-   parking=[box(.1+2.5*i,0,.1+2.5*(i+1),5) for i in range(cars)]
-   # Work in Cartesian coordinates: street at y=0. Test a 90cm pedestrian corridor.
-   placed=None
-   for ox in dict.fromkeys([(w-u)/2,0,w-u]):
-    trial={k:translate(g,ox-x,oy-y) for k,g in gs.items()}
-    if 'front_door' not in trial or trial['front_door'].is_empty:continue
-    if any(g.intersects(slot) for g in trial.values() for slot in parking):continue
-    occupied=unary_union(list(trial.values())+parking)
-    free=box(0,0,w,h).difference(occupied).buffer(-.45)
-    for component in parts(free):
-     if component.is_empty:continue
-     if component.bounds[1]>.451:continue
-     if component.bounds[3]<h-.451:continue
-     if component.distance(trial['front_door'])<=.55:
-      placed=trial;break
-    if placed is not None:break
-   if placed is None:continue
-   gs=placed
+   # Work in Cartesian coordinates: street at y=0. Parking is next to the gate.
+   # The experimental test-site rule ranks entry + parking together rather than
+   # always putting cars at x=0 and ignoring where the entry actually is.
+   placed=None; chosen_parking=[]; chosen_px=.1; entry_distance=0; chosen_y=0
+   origins_y=[setback+(usable_h-v)/2]
+   if test_parking and cars:
+    origins_y=list(dict.fromkeys([setback, setback+(usable_h-v)/2, h-v]))
+   best_placement=None
+   for oy in origins_y:
+    for ox in dict.fromkeys([(w-u)/2,0,w-u]):
+     trial={k:translate(g,ox-x,oy-y) for k,g in gs.items()}
+     door=trial.get('front_door')
+     if door is None or door.is_empty:continue
+     door_pt=door.representative_point()
+     width=2.5*cars
+     offsets=[.1]
+     if test_parking and cars:
+      limit=w-width-.1
+      offsets=list(dict.fromkeys([max(.1,min(limit,door_pt.x-width/2)),.1,limit]))
+     for px in offsets:
+      parking=[box(px+2.5*i,0,px+2.5*(i+1),5) for i in range(cars)]
+      if any(g.intersects(slot) for g in trial.values() for slot in parking):continue
+      entry_dist=door.distance(unary_union(parking)) if parking else 0
+      # An entrance at the far end of the plot is not suitable for a car-access plan.
+      if test_parking and cars and (entry_dist>8.5 or door_pt.y>13.5):continue
+      occupied=unary_union(list(trial.values())+parking)
+      free=box(0,0,w,h).difference(occupied).buffer(-.45)
+      reachable=False
+      for component in parts(free):
+       if component.is_empty or component.bounds[1]>.451 or component.bounds[3]<h-.451:continue
+       if component.distance(door)<=.55:reachable=True;break
+      if not reachable:continue
+      cost=entry_dist+.18*door_pt.y if test_parking and cars else 0
+      if best_placement is None or cost<best_placement[0]:
+       best_placement=(cost,trial,parking,px,entry_dist,oy)
+      if not test_parking or not cars:break
+     if best_placement is not None and (not test_parking or not cars):break
+    if best_placement is not None and (not test_parking or not cars):break
+   if best_placement is None:continue
+   _,gs,chosen_parking,chosen_px,entry_distance,chosen_y=best_placement
+   if test_parking and cars:score+=.12*entry_distance+.04*chosen_y
    rooms=[(k,g) for k in KEYS for g in parts(gs.get(k))]
    minimum={'bedroom':(9,2.5),'living':(18,3),'kitchen':(6,2),'bathroom':(3,1.5)}
    if any(g.area<minimum[k][0] or min(g.bounds[2]-g.bounds[0],g.bounds[3]-g.bounds[1])<minimum[k][1] for k,g in rooms):continue
@@ -110,7 +133,7 @@ def search(q):
      pt=Point(ox+(j+.5)*u/16,oy+(i+.5)*v/16)
      for k,g in rooms:
       if g.covers(pt):sig[i,j]=KEYS.index(k)+1;break
-   candidates.append((score,id,counts,a,u,v,gs,sig))
+   candidates.append((score,id,counts,a,u,v,gs,sig,chosen_px,entry_distance))
    if counts==want:exact_valid+=1
    else:alternative_valid+=1
   except Exception as e:
@@ -120,9 +143,9 @@ def search(q):
  def dist(a,b):return min(float(np.mean(a!=v)) for v in (b,b[::-1],b[:,::-1],b[::-1,::-1]))
  selected=[]
  while candidates and len(selected)<15:
-  best=min(range(len(candidates)),key=lambda i:(candidates[i][2]!=want,candidates[i][0]-.65*min((dist(candidates[i][-1],t[-1]) for t in selected),default=0)))
+  best=min(range(len(candidates)),key=lambda i:(candidates[i][2]!=want,candidates[i][0]-.65*min((dist(candidates[i][7],t[7]) for t in selected),default=0)))
   selected.append(candidates.pop(best))
- return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),parking=[dict(x=.1+2.5*i,y=h-5,w=2.5,h=5) for i in range(cars)],building_x=round(min(g.bounds[0] for g in gs.values() if not g.is_empty),3),building_y=round(h-(setback+(usable_h-v)/2+v),3),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
+ return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),parking=[dict(x=round(px+2.5*i,3),y=h-5,w=2.5,h=5) for i in range(cars)],entry_parking_distance=round(door_dist,2) if cars else None,building_x=round(min(g.bounds[0] for g in gs.values() if not g.is_empty),3),building_y=round(h-max(g.bounds[3] for g in gs.values() if not g.is_empty),3),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_,px,door_dist in selected]}
 import base64, hmac
 from urllib.parse import urlsplit
 import time
