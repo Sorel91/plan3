@@ -40,7 +40,7 @@ def room_labels(gs):
    x,y,X,Y=g.bounds;p=g.representative_point()
    out.append(dict(name=name+(' '+str(i+1) if len(rooms)>1 else ''),x=p.x,y=p.y,w=round(X-x,2),h=round(Y-y,2),area=round(g.area,2)))
  return out
-def search(q, *, public_preview=False):
+def search(q, *, preview_only=False):
  if STATE['status']!='ready':return dict(STATE)
  w,h=float(q['w']),float(q['h']);court=float(q['court']);want=[int(q[k]) for k in ('beds','baths','living','kitchen')]
  if not (0<w<=100 and 0<h<=100 and 0<=court<100):raise ValueError('Dimensions ou cour invalides')
@@ -65,7 +65,6 @@ def search(q, *, public_preview=False):
  pool.sort(key=lambda t:(t[2]!=want,t[0])); candidates=[]; exact_valid=0; alternative_valid=0; skipped=0
  with closing(sqlite3.connect(DB)) as db:
   for score,id,counts,a,u,v,s,gs,turn in pool:
-   if public_preview and exact_valid>=80:break
    if counts!=want and exact_valid>=15:break
    if counts!=want and alternative_valid>=80:break
    try:
@@ -109,6 +108,7 @@ def search(q, *, public_preview=False):
     candidates.append((score,id,counts,a,u,v,gs,rooms,ox,oy))
     if counts==want:exact_valid+=1
     else:alternative_valid+=1
+    if preview_only:break
    except Exception as e:
     skipped+=1
     print('Skipped ResPlan candidate',id,repr(e),flush=True)
@@ -156,10 +156,10 @@ def rate_allowed(key,limit,window):
   if len(q)>=limit:return False
   q.append(now)
   return True
-def guarded_search(q, *, public_preview=False):
+def guarded_search(q, *, preview_only=False):
  if not _SEARCH_SLOTS.acquire(blocking=False):
   return {'status':'error','error':'Service occupé. Réessayez dans quelques secondes.'}
- try:return search(q,public_preview=public_preview)
+ try:return search(q,preview_only=preview_only)
  finally:_SEARCH_SLOTS.release()
 class Handler(SimpleHTTPRequestHandler):
  def rate_ip(self):
@@ -284,7 +284,7 @@ class Handler(SimpleHTTPRequestHandler):
     email=email.strip()
     if len(email)>254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email):
      return self.reply({'status':'error','error':'Renseignez une adresse e-mail valide.'},400)
-   result=guarded_search(q,public_preview=self.path=='/api/search')
+   result=guarded_search(q,preview_only=self.path=='/api/search')
    if self.path=='/api/admin/pdf':
     if not result.get('plans'):return self.send_error(422,'No plans available')
     from planora_pdf import generate_pdf
@@ -292,7 +292,7 @@ class Handler(SimpleHTTPRequestHandler):
     self.send_response(200);self.send_header('Content-Type','application/pdf');self.send_header('Content-Disposition','attachment; filename="Planora-dossier.pdf"');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b);return
    if self.path=='/api/search' and 'plans' in result:
     from planora_store import save_search
-    try:token=save_search(q,result['plans'],email=email)
+    try:token=save_search(dict(q, _planora_deferred=True) if result['plans'] else q,result['plans'],email=email)
     except Exception:
      print('Search snapshot storage unavailable',flush=True)
      return self.reply({'status':'error','error':'L’aperçu est momentanément indisponible. Réessayez.'},503)
@@ -306,4 +306,6 @@ class Handler(SimpleHTTPRequestHandler):
    self.reply({'status':'error','error':'Service momentanément indisponible'},500)
 def run():
  threading.Thread(target=load,daemon=True).start()
+ from planora_delivery import process_deferred_orders
+ threading.Thread(target=process_deferred_orders,daemon=True).start()
  ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
