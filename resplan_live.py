@@ -5,7 +5,8 @@ import numpy as np
 import shapely.wkb
 from shapely.ops import unary_union
 from shapely.affinity import scale, rotate, translate
-from shapely.geometry import Point, mapping, box
+from shapely.geometry import mapping, box
+from contextlib import closing
 ROOT=Path(__file__).parent
 KEYS=['bedroom','bathroom','living','kitchen']
 LAYERS=['inner','bedroom','bathroom','living','kitchen','balcony','wall','door','window','front_door']
@@ -39,7 +40,7 @@ def room_labels(gs):
    x,y,X,Y=g.bounds;p=g.representative_point()
    out.append(dict(name=name+(' '+str(i+1) if len(rooms)>1 else ''),x=p.x,y=p.y,w=round(X-x,2),h=round(Y-y,2),area=round(g.area,2)))
  return out
-def search(q):
+def search(q, *, public_preview=False):
  if STATE['status']!='ready':return dict(STATE)
  w,h=float(q['w']),float(q['h']);court=float(q['court']);want=[int(q[k]) for k in ('beds','baths','living','kitchen')]
  if not (0<w<=100 and 0<h<=100 and 0<=court<100):raise ValueError('Dimensions ou cour invalides')
@@ -62,67 +63,80 @@ def search(q):
   penalty=sum(abs(x-y)*z for x,y,z in zip(counts,want,[3,2,2,2]))
   pool.append((penalty+4*fit(u,v)+.25*abs(math.log(a/target)),id,counts,a,u,v,s,gs,turn))
  pool.sort(key=lambda t:(t[2]!=want,t[0])); candidates=[]; exact_valid=0; alternative_valid=0; skipped=0
- for score,id,counts,a,u,v,s,gs,turn in pool:
-  if counts!=want and exact_valid>=15:break
-  if counts!=want and alternative_valid>=80:break
-  try:
-   with sqlite3.connect(DB) as db:
+ with closing(sqlite3.connect(DB)) as db:
+  for score,id,counts,a,u,v,s,gs,turn in pool:
+   if public_preview and exact_valid>=80:break
+   if counts!=want and exact_valid>=15:break
+   if counts!=want and alternative_valid>=80:break
+   try:
     raw=db.execute('select geom from plans where rowid=?',(gs,)).fetchone()[0]
-   gs={k:shapely.wkb.loads(bytes.fromhex(v)) for k,v in json.loads(raw).items()}
-   gs={k:scale(g,s,s,origin=(0,0)) for k,g in gs.items()}
-   if turn:gs={k:rotate(g,90,origin=(0,0)) for k,g in gs.items()}
-   bounds=[g.bounds for g in gs.values() if not g.is_empty]
-   x=min(b[0] for b in bounds);y=min(b[1] for b in bounds)
-   oy=setback+(usable_h-v)/2
-   parking=[box(.1+2.5*i,0,.1+2.5*(i+1),5) for i in range(cars)]
-   # Work in Cartesian coordinates: street at y=0. Test a 90cm pedestrian corridor.
-   placed=None
-   for ox in dict.fromkeys([(w-u)/2,0,w-u]):
-    trial={k:translate(g,ox-x,oy-y) for k,g in gs.items()}
-    if 'front_door' not in trial or trial['front_door'].is_empty:continue
-    if any(g.intersects(slot) for g in trial.values() for slot in parking):continue
-    occupied=unary_union(list(trial.values())+parking)
-    free=box(0,0,w,h).difference(occupied).buffer(-.45)
-    for component in parts(free):
-     if component.is_empty:continue
-     if component.bounds[1]>.451:continue
-     if component.bounds[3]<h-.451:continue
-     if component.distance(trial['front_door'])<=.55:
-      placed=trial;break
-    if placed is not None:break
-   if placed is None:continue
-   gs=placed
-   rooms=[(k,g) for k in KEYS for g in parts(gs.get(k))]
-   minimum={'bedroom':(9,2.5),'living':(18,3),'kitchen':(6,2),'bathroom':(3,1.5)}
-   if any(g.area<minimum[k][0] or min(g.bounds[2]-g.bounds[0],g.bounds[3]-g.bounds[1])<minimum[k][1] for k,g in rooms):continue
-   if len(rooms)!=sum(counts):continue
-   comfort={'bedroom':14,'living':30,'kitchen':12,'bathroom':5}
-   score+=.08*sum(max(0,math.log(g.area/comfort[k]))**2 for k,g in rooms)
-   if any(not g.is_valid for g in gs.values()):
+    gs={k:shapely.wkb.loads(bytes.fromhex(v)) for k,v in json.loads(raw).items()}
+    gs={k:scale(g,s,s,origin=(0,0)) for k,g in gs.items()}
+    if turn:gs={k:rotate(g,90,origin=(0,0)) for k,g in gs.items()}
+    bounds=[g.bounds for g in gs.values() if not g.is_empty]
+    x=min(b[0] for b in bounds);y=min(b[1] for b in bounds)
+    oy=setback+(usable_h-v)/2
+    parking=[box(.1+2.5*i,0,.1+2.5*(i+1),5) for i in range(cars)]
+    # Work in Cartesian coordinates: street at y=0. Test a 90cm pedestrian corridor.
+    placed=None
+    for ox in dict.fromkeys([(w-u)/2,0,w-u]):
+     trial={k:translate(g,ox-x,oy-y) for k,g in gs.items()}
+     if 'front_door' not in trial or trial['front_door'].is_empty:continue
+     if any(g.intersects(slot) for g in trial.values() for slot in parking):continue
+     occupied=unary_union(list(trial.values())+parking)
+     free=box(0,0,w,h).difference(occupied).buffer(-.45)
+     for component in parts(free):
+      if component.is_empty:continue
+      if component.bounds[1]>.451:continue
+      if component.bounds[3]<h-.451:continue
+      if component.distance(trial['front_door'])<=.55:
+       placed=trial;break
+     if placed is not None:break
+    if placed is None:continue
+    gs=placed
+    rooms=[(k,g) for k in KEYS for g in parts(gs.get(k))]
+    minimum={'bedroom':(9,2.5),'living':(18,3),'kitchen':(6,2),'bathroom':(3,1.5)}
+    if any(g.area<minimum[k][0] or min(g.bounds[2]-g.bounds[0],g.bounds[3]-g.bounds[1])<minimum[k][1] for k,g in rooms):continue
+    if len(rooms)!=sum(counts):continue
+    comfort={'bedroom':14,'living':30,'kitchen':12,'bathroom':5}
+    score+=.08*sum(max(0,math.log(g.area/comfort[k]))**2 for k,g in rooms)
+    if any(not g.is_valid for g in gs.values()):
+     skipped+=1
+     continue
+    if counts==want and exact_valid>=80:
+     exact_valid+=1
+     continue
+    candidates.append((score,id,counts,a,u,v,gs,rooms,ox,oy))
+    if counts==want:exact_valid+=1
+    else:alternative_valid+=1
+   except Exception as e:
     skipped+=1
+    print('Skipped ResPlan candidate',id,repr(e),flush=True)
     continue
-   if counts==want and exact_valid>=80:
-    exact_valid+=1
-    continue
-   sig=np.zeros((16,16),dtype=int)
-   for i in range(16):
-    for j in range(16):
-     pt=Point(ox+(j+.5)*u/16,oy+(i+.5)*v/16)
-     for k,g in rooms:
-      if g.covers(pt):sig[i,j]=KEYS.index(k)+1;break
-   candidates.append((score,id,counts,a,u,v,gs,sig))
-   if counts==want:exact_valid+=1
-   else:alternative_valid+=1
-  except Exception as e:
-   skipped+=1
-   print('Skipped ResPlan candidate',id,repr(e),flush=True)
-   continue
+ def signature(candidate):
+  _,_,_,_,u,v,_,rooms,ox,oy=candidate
+  x,y=np.meshgrid(ox+(np.arange(16)+.5)*u/16,oy+(np.arange(16)+.5)*v/16)
+  points=shapely.points(x,y)
+  grid=np.zeros((16,16),dtype=int)
+  for k,g in rooms:
+   grid[(grid==0)&shapely.covers(g,points)]=KEYS.index(k)+1
+  return grid
  def dist(a,b):return min(float(np.mean(a!=v)) for v in (b,b[::-1],b[:,::-1],b[::-1,::-1]))
  selected=[]
+ signatures=[None]*len(candidates)
+ distances=[0.0]*len(candidates)
  while candidates and len(selected)<15:
-  best=min(range(len(candidates)),key=lambda i:(candidates[i][2]!=want,candidates[i][0]-.65*min((dist(candidates[i][-1],t[-1]) for t in selected),default=0)))
+  best=min(range(len(candidates)),key=lambda i:(candidates[i][2]!=want,candidates[i][0]-.65*distances[i]))
   selected.append(candidates.pop(best))
- return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),parking=[dict(x=.1+2.5*i,y=h-5,w=2.5,h=5) for i in range(cars)],building_x=round(min(g.bounds[0] for g in gs.values() if not g.is_empty),3),building_y=round(h-(setback+(usable_h-v)/2+v),3),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,_ in selected]}
+  chosen_signature=signatures.pop(best)
+  distances.pop(best)
+  if not candidates or len(selected)==15:break
+  if chosen_signature is None:chosen_signature=signature(selected[-1])
+  for i,candidate in enumerate(candidates):
+   if signatures[i] is None:signatures[i]=signature(candidate)
+   distance=dist(signatures[i],chosen_signature)
+   distances[i]=min(distances[i],distance) if len(selected)>1 else distance
+ return {'status':'ready','matches':len(pool),'skipped_geometry':skipped,'exact':exact_valid,'exact_shown':sum(t[2]==want for t in selected),'plans':[dict(id=str(id),counts=counts,exact=counts==want,area=round(a,2),w=round(u,2),h=round(v,2),parking=[dict(x=.1+2.5*i,y=h-5,w=2.5,h=5) for i in range(cars)],building_x=round(min(g.bounds[0] for g in gs.values() if not g.is_empty),3),building_y=round(h-(setback+(usable_h-v)/2+v),3),interior=round(gs['inner'].area,2) if 'inner' in gs else None,labels=room_labels(gs),layers={k:mapping(g) for k,g in gs.items()}) for _,id,counts,a,u,v,gs,*_ in selected]}
 import base64, hmac
 from urllib.parse import urlsplit
 import time
@@ -142,10 +156,10 @@ def rate_allowed(key,limit,window):
   if len(q)>=limit:return False
   q.append(now)
   return True
-def guarded_search(q):
+def guarded_search(q, *, public_preview=False):
  if not _SEARCH_SLOTS.acquire(blocking=False):
   return {'status':'error','error':'Service occupé. Réessayez dans quelques secondes.'}
- try:return search(q)
+ try:return search(q,public_preview=public_preview)
  finally:_SEARCH_SLOTS.release()
 class Handler(SimpleHTTPRequestHandler):
  def rate_ip(self):
@@ -270,7 +284,7 @@ class Handler(SimpleHTTPRequestHandler):
     email=email.strip()
     if len(email)>254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email):
      return self.reply({'status':'error','error':'Renseignez une adresse e-mail valide.'},400)
-   result=guarded_search(q)
+   result=guarded_search(q,public_preview=self.path=='/api/search')
    if self.path=='/api/admin/pdf':
     if not result.get('plans'):return self.send_error(422,'No plans available')
     from planora_pdf import generate_pdf
