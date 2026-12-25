@@ -101,11 +101,13 @@ def webhook(raw, signature):
     state="paid" if session.get("payment_status")=="paid" else "expired" if session.get("status")=="expired" else "pending"
     request("rpc/planora_record_payment","POST",{"p_event":event["id"],"p_order":oid,"p_session":session_id,"p_state":state})
     if state=="paid":
-        # Complete delivery before acknowledging Stripe. A transient failure makes
-        # Stripe retry the webhook; Resend's order-scoped idempotency key prevents
-        # duplicate messages, and an already-sent order returns immediately.
-        from planora_delivery import deliver
-        deliver(oid)
+        # Deferred orders are recoverable from the paid order in Supabase.
+        from planora_delivery import deliver, wake_deferred_orders
+        snapshots=request("planora_searches",query="?id=eq."+order["search_id"]+"&select=criteria")
+        if snapshots and snapshots[0]["criteria"].get("_planora_deferred") is True:
+            wake_deferred_orders()
+        else:
+            deliver(oid)
 
 def receipt(q):
     token=str(q.get("receipt_token",""))
