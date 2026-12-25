@@ -1,4 +1,4 @@
 User-agent: *
 Disallow: /admin
 Disallow: /api/
-Sitemap: https://www.planora.immo/sitemap.xml
+Sitemap: https://planora.immo/sitemap.xml
