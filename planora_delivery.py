@@ -1,4 +1,4 @@
-import os, json, base64, uuid
+import os, json, base64, uuid, time, threading
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from datetime import datetime, timezone
@@ -20,7 +20,16 @@ def deliver(order_id):
     snapshots=request("planora_searches",query="?id=eq."+order["search_id"]+"&select=criteria,plans")
     if not snapshots: raise ValueError("Dossier introuvable")
     snapshot=snapshots[0]
-    pdf=generate_pdf(snapshot["criteria"],snapshot["plans"])
+    criteria=snapshot["criteria"]
+    if criteria.get("_planora_deferred") is True:
+        from resplan_live import guarded_search
+        result=guarded_search(criteria)
+        if result.get("status")!="ready" or not result.get("plans"):
+            raise ValueError("Génération du dossier à réessayer")
+        preview=snapshot["plans"][0]
+        additional=[plan for plan in result["plans"] if plan["id"]!=preview["id"]]
+        snapshot["plans"]=[preview]+additional[:14]
+    pdf=generate_pdf(criteria,snapshot["plans"])
     if len(pdf)>20*1024*1024: raise ValueError("PDF trop volumineux")
     params=order.get("stripe_parameters") or {}
     if live and params.get("metadata[terms_version]") not in ("2026-12-19-live-v1","2026-12-20-live-v2","2026-12-20-live-v3"): raise ValueError("Version CGV inconnue")
@@ -73,3 +82,41 @@ def deliver(order_id):
         else:
             print("Planora delivery failed",type(exc).__name__,str(exc)[:500],flush=True)
         raise ValueError("Échec de l’envoi. La commande peut être relancée sans doublon.") from None
+
+_deferred_wake=threading.Event()
+
+def wake_deferred_orders():
+    _deferred_wake.set()
+
+def process_deferred_orders():
+    from planora_store import configured
+    if not configured():
+        return
+    live=os.environ.get("STRIPE_SECRET_KEY","").startswith(("sk_live_","rk_live_"))
+    retry_at={}
+    query=("?payment_status=eq.paid&delivery_status=in.(pending,failed)"
+           "&livemode=eq."+str(live).lower()
+           +"&select=id,planora_searches!inner(id)&planora_searches.criteria->>_planora_deferred=eq.true"
+           "&order=paid_at.asc,id.asc")
+    while True:
+        _deferred_wake.clear()
+        try:
+            now=time.monotonic()
+            retry_at={oid:at for oid,at in retry_at.items() if at>now}
+            for offset in range(0,10000,25):
+                orders=request("planora_orders",query=query+"&limit=25&offset="+str(offset))
+                eligible=[order["id"] for order in orders if order["id"] not in retry_at]
+                if eligible:
+                    oid=eligible[0]
+                    try:
+                        deliver(oid)
+                    except Exception as exc:
+                        retry_at[oid]=time.monotonic()+120
+                        print("Deferred Planora delivery pending retry:",type(exc).__name__,flush=True)
+                    _deferred_wake.set()
+                    break
+                if len(orders)<25:
+                    break
+        except Exception as exc:
+            print("Deferred Planora queue unavailable:",type(exc).__name__,flush=True)
+        _deferred_wake.wait(30)
