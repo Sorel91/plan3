@@ -161,6 +161,15 @@ def guarded_search(q, *, preview_only=False):
   return {'status':'error','error':'Service occupé. Réessayez dans quelques secondes.'}
  try:return search(q,preview_only=preview_only)
  finally:_SEARCH_SLOTS.release()
+_PUBLIC_INDEX_ROUTES={
+ '/':'/public.html',
+ '/index.html':'/public.html',
+ '/plan-maison-plain-pied-2-chambres':'/plain-pied-2-chambres.html',
+ '/plan-maison-plain-pied-2-chambres/':'/plain-pied-2-chambres.html',
+ '/robots.txt':'/robots.txt',
+ '/sitemap.xml':'/sitemap.xml',
+}
+
 class Handler(SimpleHTTPRequestHandler):
  def rate_ip(self):
   # Render proxy header: prefer rightmost forwarded address; global limits remain independent.
@@ -187,7 +196,15 @@ class Handler(SimpleHTTPRequestHandler):
   self.end_headers()
   self.wfile.write(b'Administration: authentification requise')
  def do_HEAD(self):
-  self.send_error(405)
+  route=urlsplit(self.path).path
+  if self.private_site() or route not in _PUBLIC_INDEX_ROUTES:return self.send_error(405)
+  self.path=_PUBLIC_INDEX_ROUTES[route]
+  super().do_HEAD()
+
+ def guess_type(self,path):
+  if Path(path).name=='robots.txt':return 'text/plain; charset=utf-8'
+  if Path(path).name=='sitemap.xml':return 'application/xml; charset=utf-8'
+  return super().guess_type(path)
 
  def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT),**kw)
  def end_headers(self):
@@ -206,9 +223,7 @@ class Handler(SimpleHTTPRequestHandler):
   elif route=='/admin/checkout-test':
    if not self.admin_ok():return self.challenge()
    self.path='/checkout_test.html'
-  elif route in ('/','/index.html'):self.path='/public.html'
-  elif route in ('/plan-maison-plain-pied-2-chambres','/plan-maison-plain-pied-2-chambres/'):self.path='/plain-pied-2-chambres.html'
-  elif route in ('/robots.txt','/sitemap.xml'):self.path=route
+  elif route in _PUBLIC_INDEX_ROUTES:self.path=_PUBLIC_INDEX_ROUTES[route]
   elif route in ('/assets/plan-6.png','/assets/planora-apercu-terrain.png'):self.path=route
   elif route=='/api/stripe/webhook':
    self.send_response(302);self.send_header('Location','/');self.end_headers();return
