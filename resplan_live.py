@@ -170,7 +170,36 @@ _PUBLIC_INDEX_ROUTES={
  '/sitemap.xml':'/sitemap.xml',
 }
 
+_INFO_PAGES={
+ '/fonctionnement': ("Comment fonctionne Planora", "Découvrez les étapes pour obtenir un aperçu de plan de maison gratuit adapté à votre terrain."),
+ '/tarif': ("Tarif du dossier de plans PDF", "Découvrez ce que contient le dossier de plans 2D Planora à 4,99 € et comment le recevoir par e-mail."),
+ '/questions': ("Questions fréquentes sur les plans de maison", "Retrouvez les réponses sur les plans Planora, les dimensions du terrain, le prix et la livraison du dossier PDF."),
+ '/contact': ("Contacter Planora", "Contactez Planora pour une question sur le générateur, un paiement ou la livraison de votre dossier."),
+ '/mentions-legales': ("Mentions légales", "Consultez les informations légales et les coordonnées de l’éditeur de Planora."),
+ '/cgv': ("Conditions générales de vente", "Consultez les conditions de vente et de livraison du dossier PDF Planora."),
+ '/confidentialite': ("Politique de confidentialité", "Découvrez comment Planora utilise et conserve les données liées aux recherches et aux commandes."),
+ '/retractation': ("Droit de rétractation", "Retrouvez les informations sur le droit de rétractation applicable aux commandes Planora."),
+ '/cookies': ("Cookies et traceurs", "Consultez les informations de Planora sur les traceurs et les préférences de mesure d’audience."),
+}
+
 class Handler(SimpleHTTPRequestHandler):
+ def send_info_page(self,route,head_only=False):
+  key=route[1:]
+  title,description=_INFO_PAGES[route]
+  page=(ROOT/'public.html').read_text(encoding='utf-8')
+  page=page.replace('<body>',f'<body data-info-page="{key}">',1)
+  page=page.replace('<div id="searchPage">','<div id="searchPage" hidden>',1)
+  page=re.sub(r'(<section id="'+re.escape(key)+r'"[^>]*?) hidden>',r'\1>',page,count=1)
+  page=re.sub(r'<title>[^<]*</title>',f'<title>{title} | Planora</title>',page,count=1)
+  page=re.sub(r'<meta name="description" content="[^"]*">',f'<meta name="description" content="{description}">',page,count=1)
+  page=page.replace('rel="canonical" href="https://planora.immo/"',f'rel="canonical" href="https://planora.immo{route}"',1)
+  body=page.encode('utf-8')
+  self.send_response(200)
+  self.send_header('Content-Type','text/html; charset=utf-8')
+  self.send_header('Content-Length',str(len(body)))
+  self.end_headers()
+  if not head_only:self.wfile.write(body)
+
  def rate_ip(self):
   # Render proxy header: prefer rightmost forwarded address; global limits remain independent.
   raw=self.headers.get("X-Forwarded-For",self.client_address[0]).split(",")[-1].strip()
@@ -197,7 +226,9 @@ class Handler(SimpleHTTPRequestHandler):
   self.wfile.write(b'Administration: authentification requise')
  def do_HEAD(self):
   route=urlsplit(self.path).path
-  if self.private_site() or route not in _PUBLIC_INDEX_ROUTES:return self.send_error(405)
+  if self.private_site():return self.send_error(405)
+  if route in _INFO_PAGES:return self.send_info_page(route,head_only=True)
+  if route not in _PUBLIC_INDEX_ROUTES:return self.send_error(405)
   self.path=_PUBLIC_INDEX_ROUTES[route]
   super().do_HEAD()
 
@@ -223,6 +254,7 @@ class Handler(SimpleHTTPRequestHandler):
   elif route=='/admin/checkout-test':
    if not self.admin_ok():return self.challenge()
    self.path='/checkout_test.html'
+  elif route in _INFO_PAGES:return self.send_info_page(route)
   elif route in _PUBLIC_INDEX_ROUTES:self.path=_PUBLIC_INDEX_ROUTES[route]
   elif route in ('/assets/plan-6.png','/assets/planora-apercu-terrain.png'):self.path=route
   elif route=='/api/stripe/webhook':
