@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>https://planora.immo/</loc>
-  </url>
-  <url>
-    <loc>https://planora.immo/plan-maison-plain-pied-2-chambres</loc>
-  </url>
+  <url><loc>https://planora.immo/</loc></url>
+  <url><loc>https://planora.immo/plan-maison-plain-pied-2-chambres</loc></url>
+  <url><loc>https://planora.immo/fonctionnement</loc></url>
+  <url><loc>https://planora.immo/tarif</loc></url>
+  <url><loc>https://planora.immo/questions</loc></url>
+  <url><loc>https://planora.immo/contact</loc></url>
+  <url><loc>https://planora.immo/mentions-legales</loc></url>
+  <url><loc>https://planora.immo/cgv</loc></url>
+  <url><loc>https://planora.immo/confidentialite</loc></url>
+  <url><loc>https://planora.immo/retractation</loc></url>
+  <url><loc>https://planora.immo/cookies</loc></url>
 </urlset>
