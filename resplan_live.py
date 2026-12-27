@@ -168,6 +168,7 @@ _PUBLIC_INDEX_ROUTES={
  '/plan-maison-plain-pied-2-chambres/':'/plain-pied-2-chambres.html',
  '/robots.txt':'/robots.txt',
  '/sitemap.xml':'/sitemap.xml',
+ '/sitemap.txt':'/sitemap.txt',
 }
 
 _INFO_PAGES={
@@ -233,7 +234,7 @@ class Handler(SimpleHTTPRequestHandler):
   super().do_HEAD()
 
  def guess_type(self,path):
-  if Path(path).name=='robots.txt':return 'text/plain; charset=utf-8'
+  if Path(path).name in ('robots.txt','sitemap.txt'):return 'text/plain; charset=utf-8'
   if Path(path).name=='sitemap.xml':return 'application/xml; charset=utf-8'
   return super().guess_type(path)
 
